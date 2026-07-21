@@ -1,0 +1,420 @@
+import { useCallback, useEffect, useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, ActivityIndicator, Image, Modal, TextInput, KeyboardAvoidingView, Platform, FlatList } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
+import { theme } from '@/src/lib/theme';
+import { api } from '@/src/lib/api';
+
+type Q = { id: string; image_base64: string; course: string; topic: string; reason: string; status: string; is_expired: boolean; created_at: string };
+
+const REASON_COLORS: Record<string, string> = {
+  'Bilgi Eksikliği': '#F59E0B',
+  'İşlem Hatası': '#EF4444',
+  'Süre Yetmedi': '#8B5CF6',
+  'Dikkatsizlik': '#10B981',
+};
+
+export default function HavuzScreen() {
+  const [questions, setQuestions] = useState<Q[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [showAdd, setShowAdd] = useState(false);
+  const [detail, setDetail] = useState<Q | null>(null);
+  const [filter, setFilter] = useState<'all' | 'pending' | 'solved' | 'expired'>('all');
+
+  const load = useCallback(async () => {
+    try {
+      const q = await api.listQuestions();
+      setQuestions(q);
+    } catch (e) { console.log(e); }
+  }, []);
+
+  useEffect(() => { (async () => { await load(); setLoading(false); })(); }, [load]);
+
+  const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
+
+  const filtered = questions.filter(q => {
+    if (filter === 'all') return true;
+    if (filter === 'pending') return q.status === 'pending';
+    if (filter === 'solved') return q.status === 'solved';
+    if (filter === 'expired') return q.is_expired;
+    return true;
+  });
+
+  const solveOne = async (id: string) => {
+    try {
+      await api.solveQuestion(id);
+      setDetail(null);
+      await load();
+    } catch (e) { console.log(e); }
+  };
+
+  const deleteOne = async (id: string) => {
+    try { await api.deleteQuestion(id); setDetail(null); await load(); }
+    catch (e) { console.log(e); }
+  };
+
+  if (loading) {
+    return <SafeAreaView style={s.root}><View style={s.center}><ActivityIndicator size="large" color={theme.colors.brand} /></View></SafeAreaView>;
+  }
+
+  const chips = [
+    { key: 'all', label: 'TÜMÜ', count: questions.length },
+    { key: 'pending', label: 'BEKLEYEN', count: questions.filter(q => q.status === 'pending').length },
+    { key: 'expired', label: 'SÜRESİ GEÇEN', count: questions.filter(q => q.is_expired).length },
+    { key: 'solved', label: 'ÇÖZÜLDÜ', count: questions.filter(q => q.status === 'solved').length },
+  ];
+
+  return (
+    <SafeAreaView style={s.root} edges={['top']}>
+      <View style={s.header}>
+        <View style={{ flex: 1 }}>
+          <Text style={s.hLabel}>SORU HAVUZU</Text>
+          <Text style={s.hTitle}>{questions.length} Soru</Text>
+        </View>
+        <Pressable testID="add-question-btn" style={s.addBtn} onPress={() => setShowAdd(true)}>
+          <Ionicons name="add" size={22} color={theme.colors.onBrand} />
+          <Text style={s.addBtnText}>YENİ</Text>
+        </Pressable>
+      </View>
+
+      {/* Filter chips */}
+      <View style={s.chipRow}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}>
+          {chips.map(c => {
+            const active = filter === c.key;
+            return (
+              <Pressable
+                key={c.key}
+                testID={`filter-${c.key}`}
+                onPress={() => setFilter(c.key as any)}
+                style={[s.chip, active && s.chipActive]}
+              >
+                <Text style={[s.chipText, active && s.chipTextActive]}>{c.label} · {c.count}</Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      {filtered.length === 0 ? (
+        <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.colors.brand} />} contentContainerStyle={s.emptyWrap}>
+          <View style={s.emptyBox}>
+            <Ionicons name="images-outline" size={48} color={theme.colors.brand} />
+            <Text style={s.emptyTitle}>Havuz Boş</Text>
+            <Text style={s.emptyText}>Başarısız bir soru fotoğrafı yükleyerek başla.</Text>
+          </View>
+        </ScrollView>
+      ) : (
+        <FlatList
+          testID="question-grid"
+          data={filtered}
+          keyExtractor={item => item.id}
+          numColumns={2}
+          columnWrapperStyle={{ gap: 8, paddingHorizontal: 16 }}
+          contentContainerStyle={{ paddingTop: 8, paddingBottom: 32, gap: 8 }}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.colors.brand} />}
+          renderItem={({ item }) => (
+            <Pressable
+              testID={`q-card-${item.id}`}
+              onPress={() => setDetail(item)}
+              style={[s.card, item.is_expired && { borderColor: theme.colors.danger }]}
+            >
+              {item.image_base64 ? (
+                <Image source={{ uri: `data:image/jpeg;base64,${item.image_base64}` }} style={s.cardImg} />
+              ) : (
+                <View style={[s.cardImg, { backgroundColor: theme.colors.surfaceTertiary }]} />
+              )}
+              {item.is_expired && (
+                <View style={s.expiredBadge}><Text style={s.expiredText}>SÜRESİ GEÇTİ</Text></View>
+              )}
+              {item.status === 'solved' && (
+                <View style={s.solvedBadge}><Ionicons name="checkmark" size={12} color="#fff" /></View>
+              )}
+              <View style={s.cardMeta}>
+                <View style={[s.reasonDot, { backgroundColor: REASON_COLORS[item.reason] || theme.colors.brand }]} />
+                <View style={{ flex: 1 }}>
+                  <Text style={s.cardCourse} numberOfLines={1}>{item.course}</Text>
+                  <Text style={s.cardTopic} numberOfLines={1}>{item.topic}</Text>
+                </View>
+              </View>
+            </Pressable>
+          )}
+        />
+      )}
+
+      <AddQuestionModal
+        visible={showAdd}
+        onClose={() => setShowAdd(false)}
+        onCreated={async () => { setShowAdd(false); await load(); }}
+      />
+
+      <DetailModal
+        q={detail}
+        onClose={() => setDetail(null)}
+        onSolve={() => detail && solveOne(detail.id)}
+        onDelete={() => detail && deleteOne(detail.id)}
+      />
+    </SafeAreaView>
+  );
+}
+
+// ---------------- Add Question Modal ----------------
+function AddQuestionModal({ visible, onClose, onCreated }: { visible: boolean; onClose: () => void; onCreated: () => void }) {
+  const [image, setImage] = useState<string | null>(null);
+  const [courses, setCourses] = useState<Record<string, string[]>>({});
+  const [reasons, setReasons] = useState<string[]>([]);
+  const [course, setCourse] = useState('');
+  const [topic, setTopic] = useState('');
+  const [reason, setReason] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [step, setStep] = useState<'form' | 'course' | 'topic' | 'reason'>('form');
+
+  useEffect(() => {
+    if (visible) {
+      (async () => {
+        try {
+          const c = await api.constants();
+          setCourses(c.courses); setReasons(c.reasons);
+        } catch (e) { console.log(e); }
+      })();
+      setImage(null); setCourse(''); setTopic(''); setReason(''); setError(null); setStep('form');
+    }
+  }, [visible]);
+
+  const pickImage = async (source: 'camera' | 'library') => {
+    let res;
+    if (source === 'camera') {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) { setError('Kamera izni gerekli'); return; }
+      res = await ImagePicker.launchCameraAsync({ base64: true, quality: 0.5, allowsEditing: false });
+    } else {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) { setError('Galeri izni gerekli'); return; }
+      res = await ImagePicker.launchImageLibraryAsync({ base64: true, quality: 0.5, allowsEditing: false, mediaTypes: ImagePicker.MediaTypeOptions.Images });
+    }
+    if (!res.canceled && res.assets?.[0]?.base64) {
+      setImage(res.assets[0].base64);
+    }
+  };
+
+  const submit = async () => {
+    if (!image) { setError('Fotoğraf gerekli'); return; }
+    if (!course || !topic || !reason) { setError('Tüm alanlar zorunlu'); return; }
+    setSaving(true); setError(null);
+    try {
+      await api.createQuestion({ image_base64: image, course, topic, reason });
+      onCreated();
+    } catch (e: any) { setError(e.message || 'Kayıt başarısız'); }
+    finally { setSaving(false); }
+  };
+
+  const courseList = Object.keys(courses);
+  const topicList = course ? (courses[course] || []) : [];
+
+  return (
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <View style={m.overlay}>
+        <View style={m.sheet}>
+          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+            <View style={m.head}>
+              <Text style={m.title}>{step === 'form' ? 'YENİ SORU EKLE' : step === 'course' ? 'DERS SEÇ' : step === 'topic' ? 'KONU SEÇ' : 'HATA SEBEBİ'}</Text>
+              <Pressable testID="add-modal-close" onPress={step === 'form' ? onClose : () => setStep('form')}>
+                <Ionicons name={step === 'form' ? 'close' : 'arrow-back'} size={24} color={theme.colors.onSurface} />
+              </Pressable>
+            </View>
+
+            {step === 'form' && (
+              <ScrollView contentContainerStyle={m.body} keyboardShouldPersistTaps="handled">
+                <Text style={m.lbl}>FOTOĞRAF</Text>
+                {image ? (
+                  <View>
+                    <Image source={{ uri: `data:image/jpeg;base64,${image}` }} style={m.preview} />
+                    <Pressable testID="clear-image" onPress={() => setImage(null)} style={m.clearBtn}>
+                      <Ionicons name="trash-outline" size={16} color={theme.colors.danger} />
+                      <Text style={{ color: theme.colors.danger, fontSize: 12, fontWeight: '700' }}>KALDIR</Text>
+                    </Pressable>
+                  </View>
+                ) : (
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <Pressable testID="pick-camera" style={m.imgBtn} onPress={() => pickImage('camera')}>
+                      <Ionicons name="camera" size={22} color={theme.colors.brand} />
+                      <Text style={m.imgBtnText}>KAMERA</Text>
+                    </Pressable>
+                    <Pressable testID="pick-gallery" style={m.imgBtn} onPress={() => pickImage('library')}>
+                      <Ionicons name="images" size={22} color={theme.colors.brand} />
+                      <Text style={m.imgBtnText}>GALERİ</Text>
+                    </Pressable>
+                  </View>
+                )}
+
+                <Text style={m.lbl}>DERS</Text>
+                <Pressable testID="select-course" style={m.dropdown} onPress={() => setStep('course')}>
+                  <Text style={[m.ddText, !course && { color: theme.colors.muted }]}>{course || 'Ders seçin'}</Text>
+                  <Ionicons name="chevron-forward" size={18} color={theme.colors.onSurfaceSecondary} />
+                </Pressable>
+
+                <Text style={m.lbl}>KONU</Text>
+                <Pressable
+                  testID="select-topic"
+                  style={[m.dropdown, !course && { opacity: 0.5 }]}
+                  onPress={() => course && setStep('topic')}
+                  disabled={!course}
+                >
+                  <Text style={[m.ddText, !topic && { color: theme.colors.muted }]}>{topic || 'Konu seçin'}</Text>
+                  <Ionicons name="chevron-forward" size={18} color={theme.colors.onSurfaceSecondary} />
+                </Pressable>
+
+                <Text style={m.lbl}>HATA SEBEBİ</Text>
+                <Pressable testID="select-reason" style={m.dropdown} onPress={() => setStep('reason')}>
+                  <Text style={[m.ddText, !reason && { color: theme.colors.muted }]}>{reason || 'Sebep seçin'}</Text>
+                  <Ionicons name="chevron-forward" size={18} color={theme.colors.onSurfaceSecondary} />
+                </Pressable>
+
+                {error && <Text style={m.err}>{error}</Text>}
+
+                <Pressable testID="submit-question" style={[m.submit, saving && { opacity: 0.6 }]} onPress={submit} disabled={saving}>
+                  {saving ? <ActivityIndicator color={theme.colors.onBrand} /> : <Text style={m.submitText}>KAYDET</Text>}
+                </Pressable>
+              </ScrollView>
+            )}
+
+            {step === 'course' && (
+              <FlatList
+                data={courseList}
+                keyExtractor={i => i}
+                renderItem={({ item }) => (
+                  <Pressable testID={`opt-course-${item}`} style={m.optRow} onPress={() => { setCourse(item); setTopic(''); setStep('form'); }}>
+                    <Text style={m.optText}>{item}</Text>
+                    {course === item && <Ionicons name="checkmark" size={20} color={theme.colors.brand} />}
+                  </Pressable>
+                )}
+              />
+            )}
+
+            {step === 'topic' && (
+              <FlatList
+                data={topicList}
+                keyExtractor={i => i}
+                renderItem={({ item }) => (
+                  <Pressable testID={`opt-topic-${item}`} style={m.optRow} onPress={() => { setTopic(item); setStep('form'); }}>
+                    <Text style={m.optText}>{item}</Text>
+                    {topic === item && <Ionicons name="checkmark" size={20} color={theme.colors.brand} />}
+                  </Pressable>
+                )}
+              />
+            )}
+
+            {step === 'reason' && (
+              <FlatList
+                data={reasons}
+                keyExtractor={i => i}
+                renderItem={({ item }) => (
+                  <Pressable testID={`opt-reason-${item}`} style={m.optRow} onPress={() => { setReason(item); setStep('form'); }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                      <View style={[s.reasonDot, { backgroundColor: REASON_COLORS[item] || theme.colors.brand }]} />
+                      <Text style={m.optText}>{item}</Text>
+                    </View>
+                    {reason === item && <Ionicons name="checkmark" size={20} color={theme.colors.brand} />}
+                  </Pressable>
+                )}
+              />
+            )}
+          </KeyboardAvoidingView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+function DetailModal({ q, onClose, onSolve, onDelete }: { q: Q | null; onClose: () => void; onSolve: () => void; onDelete: () => void }) {
+  if (!q) return null;
+  return (
+    <Modal visible={!!q} animationType="fade" transparent onRequestClose={onClose}>
+      <View style={m.overlay}>
+        <View style={m.sheet}>
+          <View style={m.head}>
+            <Text style={m.title}>SORU DETAY</Text>
+            <Pressable testID="detail-close" onPress={onClose}><Ionicons name="close" size={24} color={theme.colors.onSurface} /></Pressable>
+          </View>
+          <ScrollView contentContainerStyle={m.body}>
+            {q.image_base64 && <Image source={{ uri: `data:image/jpeg;base64,${q.image_base64}` }} style={m.detailImg} />}
+            <View style={m.metaBlock}>
+              <Text style={m.metaLbl}>DERS</Text><Text style={m.metaVal}>{q.course}</Text>
+              <Text style={m.metaLbl}>KONU</Text><Text style={m.metaVal}>{q.topic}</Text>
+              <Text style={m.metaLbl}>HATA SEBEBİ</Text><Text style={m.metaVal}>{q.reason}</Text>
+              <Text style={m.metaLbl}>DURUM</Text>
+              <Text style={[m.metaVal, { color: q.status === 'solved' ? theme.colors.success : (q.is_expired ? theme.colors.danger : theme.colors.brand) }]}>
+                {q.status === 'solved' ? 'Çözüldü' : (q.is_expired ? 'Süresi Geçti' : 'Bekliyor')}
+              </Text>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 16 }}>
+              {q.status === 'pending' && (
+                <Pressable testID="detail-solve" style={m.submit} onPress={onSolve}>
+                  <Text style={m.submitText}>ÇÖZÜLDÜ İŞARETLE</Text>
+                </Pressable>
+              )}
+              <Pressable testID="detail-delete" style={[m.submit, { backgroundColor: theme.colors.surfaceTertiary, borderWidth: 1, borderColor: theme.colors.danger }]} onPress={onDelete}>
+                <Text style={[m.submitText, { color: theme.colors.danger }]}>SİL</Text>
+              </Pressable>
+            </View>
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: theme.colors.surface },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  header: { flexDirection: 'row', alignItems: 'center', padding: theme.spacing.lg },
+  hLabel: { color: theme.colors.onSurfaceSecondary, fontSize: 10, letterSpacing: 2, fontWeight: '700' },
+  hTitle: { color: theme.colors.onSurface, fontSize: 22, fontWeight: '900', marginTop: 2 },
+  addBtn: { flexDirection: 'row', alignItems: 'center', backgroundColor: theme.colors.brand, paddingHorizontal: 12, paddingVertical: 10, borderRadius: theme.radius.sm, gap: 4 },
+  addBtnText: { color: theme.colors.onBrand, fontWeight: '900', fontSize: 12, letterSpacing: 1 },
+  chipRow: { height: 56, justifyContent: 'center' },
+  chip: { height: 36, paddingHorizontal: 14, borderRadius: theme.radius.pill, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  chipActive: { backgroundColor: theme.colors.brand, borderColor: theme.colors.brand },
+  chipText: { color: theme.colors.onSurfaceSecondary, fontSize: 11, fontWeight: '800', letterSpacing: 1 },
+  chipTextActive: { color: theme.colors.onBrand },
+  emptyWrap: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: theme.spacing.xl },
+  emptyBox: { alignItems: 'center', padding: theme.spacing.xl, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, borderRadius: theme.radius.md, gap: 8 },
+  emptyTitle: { color: theme.colors.onSurface, fontSize: 18, fontWeight: '900', letterSpacing: 1 },
+  emptyText: { color: theme.colors.onSurfaceSecondary, fontSize: 13, textAlign: 'center' },
+  card: { flex: 1, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, borderRadius: theme.radius.md, overflow: 'hidden' },
+  cardImg: { width: '100%', aspectRatio: 1 },
+  expiredBadge: { position: 'absolute', top: 6, left: 6, backgroundColor: theme.colors.danger, paddingHorizontal: 6, paddingVertical: 2 },
+  expiredText: { color: '#fff', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
+  solvedBadge: { position: 'absolute', top: 6, right: 6, backgroundColor: theme.colors.success, width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: theme.radius.pill },
+  cardMeta: { flexDirection: 'row', alignItems: 'center', padding: 8, gap: 8 },
+  reasonDot: { width: 8, height: 8, borderRadius: 4 },
+  cardCourse: { color: theme.colors.onSurface, fontSize: 11, fontWeight: '800' },
+  cardTopic: { color: theme.colors.onSurfaceSecondary, fontSize: 10 },
+});
+
+const m = StyleSheet.create({
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'flex-end' },
+  sheet: { backgroundColor: theme.colors.surface, borderTopLeftRadius: 16, borderTopRightRadius: 16, height: '90%', borderWidth: 1, borderColor: theme.colors.border },
+  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, borderBottomWidth: 1, borderBottomColor: theme.colors.border },
+  title: { color: theme.colors.onSurface, fontSize: 14, fontWeight: '900', letterSpacing: 1.5 },
+  body: { padding: 16, paddingBottom: 32 },
+  lbl: { color: theme.colors.onSurfaceSecondary, fontSize: 10, fontWeight: '700', letterSpacing: 1.5, marginTop: 16, marginBottom: 8 },
+  preview: { width: '100%', height: 200, borderRadius: theme.radius.md, backgroundColor: theme.colors.surfaceTertiary },
+  clearBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 8, alignSelf: 'flex-start' },
+  imgBtn: { flex: 1, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, padding: 16, alignItems: 'center', gap: 4, borderRadius: theme.radius.md },
+  imgBtnText: { color: theme.colors.onSurface, fontSize: 11, fontWeight: '800', letterSpacing: 1 },
+  dropdown: { flexDirection: 'row', alignItems: 'center', backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, padding: 14, borderRadius: theme.radius.sm },
+  ddText: { flex: 1, color: theme.colors.onSurface, fontSize: 14 },
+  err: { color: theme.colors.danger, marginTop: 12, fontSize: 12 },
+  submit: { flex: 1, backgroundColor: theme.colors.brand, padding: 14, alignItems: 'center', marginTop: 20, borderRadius: theme.radius.sm },
+  submitText: { color: theme.colors.onBrand, fontWeight: '900', letterSpacing: 1, fontSize: 13 },
+  optRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, borderBottomWidth: 1, borderBottomColor: theme.colors.border },
+  optText: { color: theme.colors.onSurface, fontSize: 14 },
+  detailImg: { width: '100%', height: 250, borderRadius: theme.radius.md, backgroundColor: theme.colors.surfaceTertiary },
+  metaBlock: { marginTop: 16, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, padding: 12, borderRadius: theme.radius.md },
+  metaLbl: { color: theme.colors.onSurfaceSecondary, fontSize: 10, fontWeight: '700', letterSpacing: 1.5, marginTop: 8 },
+  metaVal: { color: theme.colors.onSurface, fontSize: 14, fontWeight: '700', marginTop: 2 },
+});

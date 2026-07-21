@@ -1,0 +1,215 @@
+import { useCallback, useEffect, useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, ActivityIndicator, Image } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { theme } from '@/src/lib/theme';
+import { api } from '@/src/lib/api';
+import { useAuth } from '@/src/lib/auth-context';
+
+type Task = { id: string; course: string; topic: string; question_count: number; status: string; is_critical: boolean };
+type CriticalQ = { id: string; image_base64: string; course: string; topic: string; reason: string };
+
+export default function PanelScreen() {
+  const { user, refresh, logout } = useAuth();
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [critical, setCritical] = useState<CriticalQ[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [t, c] = await Promise.all([api.getTodayTasks(), api.criticalQuestions()]);
+      setTasks(t);
+      setCritical(c);
+      await refresh();
+    } catch (e) {
+      console.log('load error', e);
+    }
+  }, [refresh]);
+
+  useEffect(() => { (async () => { await load(); setLoading(false); })(); }, [load]);
+
+  const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
+
+  const doAction = async (id: string, action: 'complete' | 'postpone') => {
+    setBusyId(id);
+    try {
+      const r = await api.taskAction(id, action);
+      setTasks(r.tasks);
+      await refresh();
+    } catch (e) { console.log('action err', e); }
+    finally { setBusyId(null); }
+  };
+
+  if (loading) {
+    return (
+      <SafeAreaView style={s.root}>
+        <View style={s.center}><ActivityIndicator size="large" color={theme.colors.brand} /></View>
+      </SafeAreaView>
+    );
+  }
+
+  const completedCount = tasks.filter(t => t.status === 'completed').length;
+
+  return (
+    <SafeAreaView style={s.root} edges={['top']}>
+      <ScrollView
+        contentContainerStyle={s.scroll}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.colors.brand} />}
+      >
+        {/* Header */}
+        <View style={s.header}>
+          <View style={{ flex: 1 }}>
+            <Text style={s.hello}>MERHABA</Text>
+            <Text testID="panel-user-email" style={s.email} numberOfLines={1}>{user?.email}</Text>
+          </View>
+          <Pressable testID="logout-button" onPress={logout} style={s.iconBtn}>
+            <Ionicons name="log-out-outline" size={22} color={theme.colors.onSurfaceSecondary} />
+          </Pressable>
+        </View>
+
+        {/* Streak Counter */}
+        <View style={s.streakBox}>
+          <View style={s.streakLeft}>
+            <Text style={s.streakLabel}>ÜST ÜSTE GÜN</Text>
+            <Text testID="streak-counter" style={s.streakNum}>{user?.streak ?? 0}</Text>
+            <Text style={s.streakSub}>Streak</Text>
+          </View>
+          <View style={s.streakRight}>
+            <View style={s.statBlock}>
+              <Text style={s.statNum}>{completedCount}</Text>
+              <Text style={s.statLabel}>BUGÜN TAMAM</Text>
+            </View>
+            <View style={s.divider} />
+            <View style={s.statBlock}>
+              <Text style={s.statNum}>{tasks.length}</Text>
+              <Text style={s.statLabel}>TOPLAM GÖREV</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Critical Repeat */}
+        <View style={s.section}>
+          <View style={s.sectionHeaderRow}>
+            <View style={s.dotRed} />
+            <Text style={s.sectionTitle}>KRİTİK TEKRAR / ALARM</Text>
+          </View>
+          {critical.length === 0 ? (
+            <View style={s.emptyBox}><Text style={s.emptyText}>Süresi geçmiş soru yok. Temiz durum.</Text></View>
+          ) : (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
+              {critical.map(q => (
+                <View key={q.id} testID={`critical-item-${q.id}`} style={s.criticalCard}>
+                  <View style={s.criticalBadge}><Text style={s.criticalBadgeText}>SÜRESİ GEÇTİ</Text></View>
+                  {q.image_base64 ? (
+                    <Image source={{ uri: `data:image/jpeg;base64,${q.image_base64}` }} style={s.criticalImg} />
+                  ) : <View style={[s.criticalImg, { backgroundColor: theme.colors.surfaceTertiary }]} />}
+                  <Text style={s.critCourse} numberOfLines={1}>{q.course}</Text>
+                  <Text style={s.critTopic} numberOfLines={1}>{q.topic}</Text>
+                </View>
+              ))}
+            </ScrollView>
+          )}
+        </View>
+
+        {/* Today's Tasks */}
+        <View style={s.section}>
+          <View style={s.sectionHeaderRow}>
+            <View style={s.dotAmber} />
+            <Text style={s.sectionTitle}>BUGÜNÜN GÖREVLERİ</Text>
+          </View>
+          {tasks.length === 0 ? (
+            <View style={s.emptyBox}>
+              <Text style={s.emptyText}>Bekleyen görev yok. Havuza soru ekleyerek başla.</Text>
+            </View>
+          ) : (
+            tasks.map(t => (
+              <View key={t.id} testID={`task-item-${t.course}-${t.topic}`} style={[s.taskRow, t.is_critical && s.taskRowCritical]}>
+                <View style={{ flex: 1 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Text style={s.taskCourse}>{t.course}</Text>
+                    {t.is_critical && <View style={s.tag}><Text style={s.tagText}>KRİTİK</Text></View>}
+                  </View>
+                  <Text style={s.taskTopic}>{t.topic} — {t.question_count} soru</Text>
+                  {t.status !== 'pending' && (
+                    <Text style={[s.taskStatus, t.status === 'completed' ? { color: theme.colors.success } : { color: theme.colors.onSurfaceSecondary }]}>
+                      {t.status === 'completed' ? '✓ Tamamlandı' : '⏸ Ertelendi'}
+                    </Text>
+                  )}
+                </View>
+                {t.status === 'pending' && (
+                  <View style={s.taskBtns}>
+                    <Pressable
+                      testID={`task-complete-${t.course}-${t.topic}`}
+                      onPress={() => doAction(t.id, 'complete')}
+                      disabled={busyId === t.id}
+                      style={[s.btnComplete, busyId === t.id && { opacity: 0.5 }]}
+                    >
+                      <Ionicons name="checkmark" size={16} color={theme.colors.onBrand} />
+                      <Text style={s.btnCompleteText}>TAMAM</Text>
+                    </Pressable>
+                    <Pressable
+                      testID={`task-postpone-${t.course}-${t.topic}`}
+                      onPress={() => doAction(t.id, 'postpone')}
+                      disabled={busyId === t.id}
+                      style={[s.btnPostpone, busyId === t.id && { opacity: 0.5 }]}
+                    >
+                      <Ionicons name="time-outline" size={16} color={theme.colors.onSurface} />
+                      <Text style={s.btnPostponeText}>ERTELE</Text>
+                    </Pressable>
+                  </View>
+                )}
+              </View>
+            ))
+          )}
+        </View>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: theme.colors.surface },
+  scroll: { padding: theme.spacing.lg, paddingBottom: theme.spacing.xxxl },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  header: { flexDirection: 'row', alignItems: 'center', marginBottom: theme.spacing.lg },
+  hello: { color: theme.colors.onSurfaceSecondary, fontSize: 10, letterSpacing: 2, fontWeight: '700' },
+  email: { color: theme.colors.onSurface, fontSize: 16, fontWeight: '700', marginTop: 2 },
+  iconBtn: { padding: theme.spacing.sm },
+  streakBox: { backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, padding: theme.spacing.lg, borderRadius: theme.radius.md, flexDirection: 'row', alignItems: 'center', marginBottom: theme.spacing.xl },
+  streakLeft: { flex: 1, borderRightWidth: 1, borderRightColor: theme.colors.border, paddingRight: theme.spacing.md },
+  streakLabel: { color: theme.colors.onSurfaceSecondary, fontSize: 10, letterSpacing: 1.5, fontWeight: '700' },
+  streakNum: { color: theme.colors.brand, fontSize: 68, fontWeight: '900', lineHeight: 72, marginTop: -4 },
+  streakSub: { color: theme.colors.onSurfaceSecondary, fontSize: 11, letterSpacing: 1 },
+  streakRight: { flex: 1, paddingLeft: theme.spacing.md },
+  statBlock: { paddingVertical: theme.spacing.xs },
+  statNum: { color: theme.colors.onSurface, fontSize: 28, fontWeight: '900' },
+  statLabel: { color: theme.colors.onSurfaceSecondary, fontSize: 9, letterSpacing: 1.5, fontWeight: '700', marginTop: 2 },
+  divider: { height: 1, backgroundColor: theme.colors.border, marginVertical: theme.spacing.sm },
+  section: { marginBottom: theme.spacing.xl },
+  sectionHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: theme.spacing.md },
+  dotRed: { width: 8, height: 8, backgroundColor: theme.colors.danger },
+  dotAmber: { width: 8, height: 8, backgroundColor: theme.colors.brand },
+  sectionTitle: { color: theme.colors.onSurface, fontSize: 13, fontWeight: '800', letterSpacing: 1.5 },
+  emptyBox: { backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, padding: theme.spacing.lg, borderRadius: theme.radius.md },
+  emptyText: { color: theme.colors.onSurfaceSecondary, fontSize: 13 },
+  criticalCard: { width: 140, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.danger, padding: theme.spacing.sm, borderRadius: theme.radius.md },
+  criticalBadge: { backgroundColor: theme.colors.danger, alignSelf: 'flex-start', paddingHorizontal: 6, paddingVertical: 2, marginBottom: theme.spacing.xs },
+  criticalBadgeText: { color: '#fff', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
+  criticalImg: { width: '100%', height: 80, borderRadius: theme.radius.sm, marginBottom: theme.spacing.xs },
+  critCourse: { color: theme.colors.brand, fontSize: 11, fontWeight: '800' },
+  critTopic: { color: theme.colors.onSurfaceSecondary, fontSize: 11, marginTop: 2 },
+  taskRow: { backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, padding: theme.spacing.md, borderRadius: theme.radius.md, marginBottom: theme.spacing.sm },
+  taskRowCritical: { borderColor: theme.colors.danger, borderLeftWidth: 4 },
+  taskCourse: { color: theme.colors.onSurface, fontSize: 14, fontWeight: '800' },
+  taskTopic: { color: theme.colors.onSurfaceSecondary, fontSize: 13, marginTop: 2 },
+  taskStatus: { fontSize: 12, marginTop: 6, fontWeight: '700' },
+  tag: { backgroundColor: theme.colors.danger, paddingHorizontal: 6, paddingVertical: 2 },
+  tagText: { color: '#fff', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
+  taskBtns: { flexDirection: 'row', marginTop: theme.spacing.md, gap: 8 },
+  btnComplete: { flex: 1, backgroundColor: theme.colors.brand, paddingVertical: 10, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 4, borderRadius: theme.radius.sm },
+  btnCompleteText: { color: theme.colors.onBrand, fontWeight: '900', fontSize: 12, letterSpacing: 1 },
+  btnPostpone: { flex: 1, backgroundColor: theme.colors.surfaceTertiary, paddingVertical: 10, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 4, borderRadius: theme.radius.sm, borderWidth: 1, borderColor: theme.colors.border },
+  btnPostponeText: { color: theme.colors.onSurface, fontWeight: '700', fontSize: 12, letterSpacing: 1 },
+});

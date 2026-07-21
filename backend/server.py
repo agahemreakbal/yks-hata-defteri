@@ -1,75 +1,418 @@
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordBearer
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
 from pathlib import Path
-from pydantic import BaseModel, Field
-from typing import List
+from pydantic import BaseModel, EmailStr, Field
+from typing import List, Optional, Dict, Any
 import uuid
-from datetime import datetime
-
+from datetime import datetime, timedelta, timezone
+import jwt
+from passlib.context import CryptContext
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
+# MongoDB
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-# Create the main app without a prefix
+# JWT
+JWT_SECRET = os.environ.get('JWT_SECRET', 'yks-error-notebook-secret-key-change-me')
+JWT_ALG = 'HS256'
+ACCESS_TOKEN_HOURS = 24 * 30  # 30 days
+
+pwd_ctx = CryptContext(schemes=['bcrypt'], deprecated='auto')
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl='/api/auth/login', auto_error=False)
+
 app = FastAPI()
+api_router = APIRouter(prefix='/api')
 
-# Create a router with the /api prefix
-api_router = APIRouter(prefix="/api")
+# ---------- YKS constants ----------
+YKS_COURSES: Dict[str, List[str]] = {
+    'TYT Matematik': ['Temel Kavramlar', 'Sayı Basamakları', 'Bölme-Bölünebilme', 'EBOB-EKOK', 'Rasyonel Sayılar', 'Basit Eşitsizlikler', 'Mutlak Değer', 'Üslü Sayılar', 'Köklü Sayılar', 'Çarpanlara Ayırma', 'Oran-Orantı', 'Denklem Çözme', 'Problemler', 'Kümeler', 'Fonksiyonlar', 'Permütasyon-Kombinasyon', 'Olasılık', 'İstatistik'],
+    'TYT Geometri': ['Doğruda Açılar', 'Üçgende Açılar', 'Özel Üçgenler', 'Dik Üçgen', 'İkizkenar Üçgen', 'Eşkenar Üçgen', 'Açıortay', 'Kenarortay', 'Çokgenler', 'Dörtgenler', 'Paralelkenar', 'Eşkenar Dörtgen', 'Yamuk', 'Deltoid', 'Çember ve Daire', 'Analitik Geometri', 'Katı Cisimler'],
+    'TYT Türkçe': ['Sözcükte Anlam', 'Cümlede Anlam', 'Paragraf', 'Ses Bilgisi', 'Yazım Kuralları', 'Noktalama', 'Sözcük Yapısı', 'Sözcük Türleri', 'İsim', 'Sıfat', 'Zarf', 'Zamir', 'Edat-Bağlaç-Ünlem', 'Fiil', 'Fiilde Çatı', 'Cümle Ögeleri', 'Cümle Türleri', 'Anlatım Bozukluğu'],
+    'TYT Fizik': ['Fizik Bilimine Giriş', 'Madde ve Özellikleri', 'Sıvıların Kaldırma Kuvveti', 'Basınç', 'Isı ve Sıcaklık', 'Elektrostatik', 'Elektrik Akımı', 'Manyetizma', 'Hareket', 'Dinamik', 'İş-Güç-Enerji', 'Optik', 'Dalgalar'],
+    'TYT Kimya': ['Kimya Bilimi', 'Atom ve Yapısı', 'Periyodik Sistem', 'Kimyasal Türler Arası Etkileşim', 'Maddenin Halleri', 'Doğa ve Kimya', 'Kimyanın Temel Kanunları', 'Asit-Baz-Tuz', 'Karışımlar', 'Endüstride Kimya'],
+    'TYT Biyoloji': ['Canlıların Ortak Özellikleri', 'Canlıların Temel Bileşenleri', 'Hücre', 'Canlıların Sınıflandırılması', 'Hücrede Bölünme', 'Kalıtım', 'Ekosistem'],
+    'TYT Tarih': ['Tarih Bilimi', 'İlk Türk Devletleri', 'İslam Tarihi', 'Türk-İslam Tarihi', 'Osmanlı Kuruluş', 'Osmanlı Yükselme', 'Osmanlı Duraklama', 'Osmanlı Gerileme', 'Osmanlı Dağılma', 'Kurtuluş Savaşı', 'Atatürk İlkeleri', 'Çağdaş Türk ve Dünya Tarihi'],
+    'TYT Coğrafya': ['Doğa ve İnsan', 'Dünyanın Şekli ve Hareketleri', 'Coğrafi Konum', 'Harita Bilgisi', 'İklim', 'Yer Şekilleri', 'Nüfus', 'Yerleşme', 'Türkiye Coğrafyası', 'Çevre ve Toplum'],
+    'TYT Felsefe': ['Felsefeye Giriş', 'Bilgi Felsefesi', 'Bilim Felsefesi', 'Varlık Felsefesi', 'Ahlak Felsefesi', 'Sanat Felsefesi', 'Din Felsefesi', 'Siyaset Felsefesi', 'Mantık', 'Psikoloji', 'Sosyoloji'],
+    'AYT Matematik': ['Fonksiyonlar', 'Polinomlar', 'İkinci Dereceden Denklemler', 'Karmaşık Sayılar', 'Eşitsizlikler', 'Logaritma', 'Diziler', 'Limit', 'Türev', 'İntegral'],
+    'AYT Geometri': ['Çember ve Daire', 'Analitik Geometri', 'Katı Cisimler', 'Uzay Geometri', 'Dönüşüm Geometrisi'],
+    'AYT Fizik': ['Vektörler', 'Kuvvet-Tork-Denge', 'Kütle Merkezi', 'Basit Makineler', 'Hareket', 'Atışlar', 'İtme-Momentum', 'Elektrik Alan', 'Manyetik Alan', 'İndüksiyon', 'Dalga Mekaniği', 'Atom Fiziği', 'Modern Fizik'],
+    'AYT Kimya': ['Modern Atom Teorisi', 'Gazlar', 'Sıvı Çözeltiler', 'Kimyasal Tepkimelerde Enerji', 'Kimyasal Tepkimelerde Hız', 'Kimyasal Tepkimelerde Denge', 'Asit-Baz Dengesi', 'Çözünürlük Dengesi', 'Elektrokimya', 'Organik Kimya'],
+    'AYT Biyoloji': ['Sinir Sistemi', 'Endokrin Sistem', 'Duyu Organları', 'Destek ve Hareket', 'Sindirim', 'Dolaşım', 'Solunum', 'Boşaltım', 'Üreme', 'Komünite Ekolojisi', 'Popülasyon Ekolojisi', 'Genden Proteine', 'Nükleik Asitler', 'Genetik Mühendisliği', 'Bitki Biyolojisi'],
+    'AYT Edebiyat': ['Anlam Bilgisi', 'Şiir Bilgisi', 'Edebi Sanatlar', 'İslamiyet Öncesi Türk Edebiyatı', 'Halk Edebiyatı', 'Divan Edebiyatı', 'Tanzimat Edebiyatı', 'Servet-i Fünun', 'Fecr-i Ati', 'Milli Edebiyat', 'Cumhuriyet Dönemi', 'Roman-Hikaye-Tiyatro'],
+    'AYT Tarih': ['Tarih ve Zaman', 'İnsanlığın İlk Dönemleri', 'Orta Çağda Dünya', 'İlk ve Orta Çağlarda Avrasya', 'İslam Medeniyeti', 'Türk-İslam Devletleri', 'Beylikten Devlete', 'Dünya Gücü Osmanlı', 'Yeni Çağda Avrupa', 'Osmanlı Devleti Değişim', 'İnkılap Tarihi'],
+    'AYT Coğrafya': ['Ekosistem ve Biyoçeşitlilik', 'Nüfus Politikaları', 'Şehir ve Ekonomi', 'Türkiye Ekonomisi', 'Bölgeler ve Ülkeler', 'Çevre ve Toplum'],
+    'AYT Felsefe': ['MÖ 6-MS 2 Felsefe', 'MS 2-15 Felsefe', '15-17 Felsefe', '18-19 Felsefe', '20. Yüzyıl Felsefesi'],
+}
 
+ERROR_REASONS = ['Bilgi Eksikliği', 'İşlem Hatası', 'Süre Yetmedi', 'Dikkatsizlik']
 
-# Define Models
-class StatusCheck(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+# Spaced repetition intervals (in days) - retention windows
+SR_INTERVALS = [1, 3, 7, 14, 30]
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
+# ---------- Models ----------
+class RegisterIn(BaseModel):
+    email: EmailStr
+    password: str
 
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
+class LoginIn(BaseModel):
+    email: EmailStr
+    password: str
+
+class TokenOut(BaseModel):
+    access_token: str
+    token_type: str = 'bearer'
+
+class UserOut(BaseModel):
+    id: str
+    email: str
+    streak: int = 0
+    last_completed_date: Optional[str] = None
+
+class QuestionCreate(BaseModel):
+    image_base64: str
+    course: str
+    topic: str
+    reason: str
+
+class QuestionOut(BaseModel):
+    id: str
+    image_base64: str
+    course: str
+    topic: str
+    reason: str
+    status: str  # 'pending' | 'solved'
+    created_at: str
+    next_review_date: str
+    review_count: int
+    is_expired: bool
+
+class TaskItem(BaseModel):
+    id: str  # deterministic id: course|topic
+    course: str
+    topic: str
+    question_count: int
+    status: str  # 'pending' | 'completed' | 'postponed'
+    is_critical: bool  # true if includes expired questions
+
+# ---------- Helpers ----------
+def hash_password(p: str) -> str:
+    # bcrypt truncates at 72 bytes
+    return pwd_ctx.hash(p[:72])
+
+def verify_password(plain: str, hashed: str) -> bool:
+    return pwd_ctx.verify(plain[:72], hashed)
+
+def create_token(user_id: str) -> str:
+    exp = datetime.now(timezone.utc) + timedelta(hours=ACCESS_TOKEN_HOURS)
+    return jwt.encode({'sub': user_id, 'exp': exp}, JWT_SECRET, algorithm=JWT_ALG)
+
+async def get_current_user(token: Optional[str] = Depends(oauth2_scheme)) -> Dict[str, Any]:
+    if not token:
+        raise HTTPException(401, 'Not authenticated')
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALG])
+        user_id = payload.get('sub')
+    except Exception:
+        raise HTTPException(401, 'Invalid token')
+    user = await db.users.find_one({'id': user_id}, {'_id': 0})
+    if not user:
+        raise HTTPException(401, 'User not found')
+    return user
+
+def today_str() -> str:
+    return datetime.now(timezone.utc).strftime('%Y-%m-%d')
+
+def calc_next_review(created_at: datetime, review_count: int) -> datetime:
+    idx = min(review_count, len(SR_INTERVALS) - 1)
+    return created_at + timedelta(days=SR_INTERVALS[idx])
+
+# ---------- Auth Routes ----------
+@api_router.post('/auth/register', response_model=TokenOut)
+async def register(body: RegisterIn):
+    email = body.email.lower().strip()
+    if len(body.password) < 6:
+        raise HTTPException(400, 'Şifre en az 6 karakter olmalı')
+    existing = await db.users.find_one({'email': email})
+    if existing:
+        raise HTTPException(409, 'Bu e-posta zaten kayıtlı')
+    user_id = str(uuid.uuid4())
+    doc = {
+        'id': user_id,
+        'email': email,
+        'password_hash': hash_password(body.password),
+        'streak': 0,
+        'last_completed_date': None,
+        'created_at': datetime.now(timezone.utc).isoformat(),
+    }
+    await db.users.insert_one(doc)
+    return TokenOut(access_token=create_token(user_id))
+
+@api_router.post('/auth/login', response_model=TokenOut)
+async def login(body: LoginIn):
+    email = body.email.lower().strip()
+    user = await db.users.find_one({'email': email})
+    if not user or not verify_password(body.password, user['password_hash']):
+        raise HTTPException(401, 'E-posta veya şifre hatalı')
+    return TokenOut(access_token=create_token(user['id']))
+
+@api_router.get('/auth/me', response_model=UserOut)
+async def me(user=Depends(get_current_user)):
+    return UserOut(id=user['id'], email=user['email'], streak=user.get('streak', 0),
+                   last_completed_date=user.get('last_completed_date'))
+
+# ---------- Constants ----------
+@api_router.get('/constants')
+async def constants():
+    return {'courses': YKS_COURSES, 'reasons': ERROR_REASONS}
+
+# ---------- Questions ----------
+def _q_to_out(q: Dict[str, Any]) -> QuestionOut:
+    created = datetime.fromisoformat(q['created_at'])
+    next_review = datetime.fromisoformat(q['next_review_date'])
+    is_expired = q['status'] == 'pending' and datetime.now(timezone.utc) > next_review
+    return QuestionOut(
+        id=q['id'], image_base64=q['image_base64'], course=q['course'], topic=q['topic'],
+        reason=q['reason'], status=q['status'], created_at=q['created_at'],
+        next_review_date=q['next_review_date'], review_count=q.get('review_count', 0),
+        is_expired=is_expired,
+    )
+
+@api_router.post('/questions', response_model=QuestionOut)
+async def create_question(body: QuestionCreate, user=Depends(get_current_user)):
+    if body.course not in YKS_COURSES:
+        raise HTTPException(400, 'Geçersiz ders')
+    if body.topic not in YKS_COURSES[body.course]:
+        raise HTTPException(400, 'Geçersiz konu')
+    if body.reason not in ERROR_REASONS:
+        raise HTTPException(400, 'Geçersiz sebep')
+    now = datetime.now(timezone.utc)
+    next_review = calc_next_review(now, 0)
+    qid = str(uuid.uuid4())
+    doc = {
+        'id': qid,
+        'user_id': user['id'],
+        'image_base64': body.image_base64,
+        'course': body.course,
+        'topic': body.topic,
+        'reason': body.reason,
+        'status': 'pending',
+        'created_at': now.isoformat(),
+        'next_review_date': next_review.isoformat(),
+        'review_count': 0,
+    }
+    await db.questions.insert_one(doc)
+    doc.pop('_id', None)
+    return _q_to_out(doc)
+
+@api_router.get('/questions', response_model=List[QuestionOut])
+async def list_questions(user=Depends(get_current_user), status_filter: Optional[str] = None):
+    q = {'user_id': user['id']}
+    if status_filter in ('pending', 'solved'):
+        q['status'] = status_filter
+    docs = await db.questions.find(q, {'_id': 0}).sort('created_at', -1).to_list(1000)
+    return [_q_to_out(d) for d in docs]
+
+@api_router.post('/questions/{qid}/solve')
+async def solve_question(qid: str, user=Depends(get_current_user)):
+    q = await db.questions.find_one({'id': qid, 'user_id': user['id']}, {'_id': 0})
+    if not q:
+        raise HTTPException(404, 'Soru bulunamadı')
+    await db.questions.update_one({'id': qid}, {'$set': {'status': 'solved'}})
+    q['status'] = 'solved'
+    return _q_to_out(q)
+
+@api_router.post('/questions/{qid}/reschedule')
+async def reschedule_question(qid: str, user=Depends(get_current_user)):
+    q = await db.questions.find_one({'id': qid, 'user_id': user['id']}, {'_id': 0})
+    if not q:
+        raise HTTPException(404, 'Soru bulunamadı')
+    rc = q.get('review_count', 0) + 1
+    now = datetime.now(timezone.utc)
+    next_review = calc_next_review(now, rc)
+    await db.questions.update_one({'id': qid}, {'$set': {
+        'review_count': rc, 'next_review_date': next_review.isoformat()
+    }})
+    q['review_count'] = rc
+    q['next_review_date'] = next_review.isoformat()
+    return _q_to_out(q)
+
+@api_router.delete('/questions/{qid}')
+async def delete_question(qid: str, user=Depends(get_current_user)):
+    res = await db.questions.delete_one({'id': qid, 'user_id': user['id']})
+    if res.deleted_count == 0:
+        raise HTTPException(404, 'Soru bulunamadı')
+    return {'ok': True}
+
+# ---------- Daily Tasks ----------
+async def _get_or_create_today_tasks(user_id: str) -> List[Dict[str, Any]]:
+    today = today_str()
+    log = await db.task_logs.find_one({'user_id': user_id, 'date': today}, {'_id': 0})
+    if log:
+        return log['tasks']
+
+    # Generate tasks: group pending questions by course+topic
+    pending = await db.questions.find({'user_id': user_id, 'status': 'pending'}, {'_id': 0}).to_list(2000)
+    groups: Dict[str, Dict[str, Any]] = {}
+    now = datetime.now(timezone.utc)
+    for q in pending:
+        key = f"{q['course']}|{q['topic']}"
+        if key not in groups:
+            groups[key] = {'id': key, 'course': q['course'], 'topic': q['topic'],
+                           'question_count': 0, 'status': 'pending', 'is_critical': False}
+        groups[key]['question_count'] += 1
+        nr = datetime.fromisoformat(q['next_review_date'])
+        if now > nr:
+            groups[key]['is_critical'] = True
+
+    tasks = sorted(groups.values(), key=lambda t: (not t['is_critical'], -t['question_count']))
+    # limit to top 8 tasks
+    tasks = tasks[:8]
+    await db.task_logs.insert_one({'user_id': user_id, 'date': today, 'tasks': tasks,
+                                    'created_at': datetime.now(timezone.utc).isoformat()})
+    return tasks
+
+@api_router.get('/tasks/today', response_model=List[TaskItem])
+async def get_today_tasks(user=Depends(get_current_user)):
+    tasks = await _get_or_create_today_tasks(user['id'])
+    return [TaskItem(**t) for t in tasks]
+
+@api_router.post('/tasks/{task_id}/action')
+async def task_action(task_id: str, action: str, user=Depends(get_current_user)):
+    if action not in ('complete', 'postpone'):
+        raise HTTPException(400, 'Geçersiz aksiyon')
+    today = today_str()
+    log = await db.task_logs.find_one({'user_id': user['id'], 'date': today}, {'_id': 0})
+    if not log:
+        raise HTTPException(404, 'Bugünün görev listesi yok')
+    updated = False
+    for t in log['tasks']:
+        if t['id'] == task_id:
+            t['status'] = 'completed' if action == 'complete' else 'postponed'
+            updated = True
+            break
+    if not updated:
+        raise HTTPException(404, 'Görev bulunamadı')
+    await db.task_logs.update_one({'user_id': user['id'], 'date': today}, {'$set': {'tasks': log['tasks']}})
+
+    # If action is complete, mark related pending questions as solved
+    if action == 'complete':
+        task = next(t for t in log['tasks'] if t['id'] == task_id)
+        await db.questions.update_many(
+            {'user_id': user['id'], 'status': 'pending', 'course': task['course'], 'topic': task['topic']},
+            {'$set': {'status': 'solved'}}
+        )
+
+    # Update streak: if all tasks are actioned (completed/postponed) and at least one completed today
+    all_done = all(t['status'] in ('completed', 'postponed') for t in log['tasks'])
+    any_completed = any(t['status'] == 'completed' for t in log['tasks'])
+    if all_done and any_completed:
+        user_doc = await db.users.find_one({'id': user['id']}, {'_id': 0})
+        last = user_doc.get('last_completed_date')
+        streak = user_doc.get('streak', 0)
+        if last != today:
+            yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).strftime('%Y-%m-%d')
+            streak = streak + 1 if last == yesterday else 1
+            await db.users.update_one({'id': user['id']}, {'$set': {
+                'streak': streak, 'last_completed_date': today
+            }})
+    return {'ok': True, 'tasks': log['tasks']}
+
+@api_router.get('/critical-questions', response_model=List[QuestionOut])
+async def critical_questions(user=Depends(get_current_user)):
+    """Return pending questions whose retention period expired."""
+    now = datetime.now(timezone.utc).isoformat()
+    docs = await db.questions.find({
+        'user_id': user['id'], 'status': 'pending',
+        'next_review_date': {'$lt': now}
+    }, {'_id': 0}).sort('next_review_date', 1).to_list(200)
+    return [_q_to_out(d) for d in docs]
+
+# ---------- Analytics ----------
+@api_router.get('/analytics/summary')
+async def analytics_summary(user=Depends(get_current_user)):
+    all_q = await db.questions.find({'user_id': user['id']}, {'_id': 0}).to_list(5000)
+    total = len(all_q)
+    solved = sum(1 for q in all_q if q['status'] == 'solved')
+    pending = total - solved
+
+    # Root cause: reason percentages
+    reason_counts: Dict[str, int] = {r: 0 for r in ERROR_REASONS}
+    for q in all_q:
+        reason_counts[q['reason']] = reason_counts.get(q['reason'], 0) + 1
+    root_cause = []
+    for r in ERROR_REASONS:
+        c = reason_counts.get(r, 0)
+        pct = (c / total * 100) if total > 0 else 0
+        root_cause.append({'reason': r, 'count': c, 'percentage': round(pct, 1)})
+
+    # Topic alarm: >3 errors in last 14 days
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=14)).isoformat()
+    topic_counts: Dict[str, Dict[str, Any]] = {}
+    for q in all_q:
+        if q['created_at'] >= cutoff:
+            key = f"{q['course']}|{q['topic']}"
+            if key not in topic_counts:
+                topic_counts[key] = {'course': q['course'], 'topic': q['topic'], 'count': 0}
+            topic_counts[key]['count'] += 1
+    topic_alarms = sorted([t for t in topic_counts.values() if t['count'] > 3],
+                          key=lambda x: -x['count'])
+
+    # Predicted YKS score: base 200 + solved_ratio * 300 (max 500)
+    if total == 0:
+        predicted_score = 350  # baseline
+    else:
+        solved_ratio = solved / total
+        predicted_score = round(200 + solved_ratio * 300)
+
+    # Course-wise breakdown
+    course_stats: Dict[str, Dict[str, int]] = {}
+    for q in all_q:
+        c = q['course']
+        if c not in course_stats:
+            course_stats[c] = {'total': 0, 'solved': 0}
+        course_stats[c]['total'] += 1
+        if q['status'] == 'solved':
+            course_stats[c]['solved'] += 1
+    course_breakdown = [{'course': c, 'total': s['total'], 'solved': s['solved']}
+                        for c, s in sorted(course_stats.items(), key=lambda x: -x[1]['total'])]
+
+    return {
+        'total_questions': total,
+        'solved': solved,
+        'pending': pending,
+        'root_cause': root_cause,
+        'topic_alarms': topic_alarms,
+        'predicted_score': predicted_score,
+        'course_breakdown': course_breakdown,
+    }
+
+# ---------- Health ----------
+@api_router.get('/')
 async def root():
-    return {"message": "Hello World"}
+    return {'ok': True, 'app': 'YKS Akıllı Hata Defteri'}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.dict()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.dict())
-    return status_obj
-
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    status_checks = await db.status_checks.find().to_list(1000)
-    return [StatusCheck(**status_check) for status_check in status_checks]
-
-# Include the router in the main app
 app.include_router(api_router)
-
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=['*'],
+    allow_methods=['*'],
+    allow_headers=['*'],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
-@app.on_event("shutdown")
+@app.on_event('shutdown')
 async def shutdown_db_client():
     client.close()

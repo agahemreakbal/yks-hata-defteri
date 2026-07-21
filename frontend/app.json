@@ -1,16 +1,20 @@
 {
   "expo": {
-    "name": "frontend",
+    "name": "YKS Akıllı Hata Defteri",
     "slug": "frontend",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "frontend",
-    "userInterfaceStyle": "automatic",
+    "userInterfaceStyle": "dark",
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.emergent.spacedrepeatapp.k7gab5"
+      "bundleIdentifier": "com.emergent.spacedrepeatapp.k7gab5",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Soru fotoğrafı çekmek için kamera",
+        "NSPhotoLibraryUsageDescription": "Soru fotoğrafı seçmek için galeri"
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -18,7 +22,12 @@
         "backgroundColor": "#000000"
       },
       "edgeToEdgeEnabled": true,
-      "package": "com.emergent.spacedrepeatapp.k7gab5"
+      "package": "com.emergent.spacedrepeatapp.k7gab5",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
     },
     "web": {
       "bundler": "metro",
@@ -27,6 +36,13 @@
     },
     "plugins": [
       "expo-router",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Soru fotoğrafı seçmek için galeri",
+          "cameraPermission": "Soru fotoğrafı çekmek için kamera"
+        }
+      ],
       [
         "expo-splash-screen",
         {
