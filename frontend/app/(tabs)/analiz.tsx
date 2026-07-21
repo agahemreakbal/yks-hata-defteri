@@ -16,6 +16,9 @@ type Summary = {
   topic_alarms: { course: string; topic: string; count: number }[];
   predicted_score: number;
   course_breakdown: { course: string; total: number; solved: number }[];
+  publisher_breakdown: { publisher: string; count: number }[];
+  difficulty_breakdown: { difficulty: string; count: number; percentage: number }[];
+  high_priority_alerts: { course: string; topic: string; count: number; exam_count: string }[];
 };
 
 const REASON_COLORS: Record<string, string> = {
@@ -23,6 +26,12 @@ const REASON_COLORS: Record<string, string> = {
   'İşlem Hatası': '#EF4444',
   'Süre Yetmedi': '#8B5CF6',
   'Dikkatsizlik': '#10B981',
+};
+
+const DIFFICULTY_COLORS: Record<string, string> = {
+  'Kolay': '#10B981',
+  'Orta': '#F59E0B',
+  'Zor': '#EF4444',
 };
 
 const W = Dimensions.get('window').width;
@@ -111,6 +120,68 @@ export default function AnalizScreen() {
             </View>
           )}
         </View>
+
+        {/* High Priority Alerts */}
+        {data.high_priority_alerts.length > 0 && (
+          <View style={s.section}>
+            <View style={s.sectionHeader}>
+              <Ionicons name="alert-circle" size={16} color={theme.colors.danger} />
+              <Text style={s.sectionTitle}>ÖSYM YÜKSEK ÖNCELİK UYARILARI</Text>
+            </View>
+            {data.high_priority_alerts.map((h, i) => (
+              <View key={`${h.course}-${h.topic}`} testID={`hp-alert-${i}`} style={s.hpRow}>
+                <View style={s.hpBadge}><Text style={s.hpBadgeText}>YÜKSEK</Text></View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.hpTopic}>{h.topic}: {h.count} Hata</Text>
+                  <Text style={s.hpCourse}>{h.course}</Text>
+                  <Text style={s.hpMsg}>YKS&apos;de ortalama {h.exam_count} soru geliyor!</Text>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
+
+        {/* Difficulty Breakdown */}
+        {data.difficulty_breakdown.some(d => d.count > 0) && (
+          <View style={s.section}>
+            <View style={s.sectionHeader}><View style={s.dotAmber} /><Text style={s.sectionTitle}>ZORLUK SEVİYESİ DAĞILIMI</Text></View>
+            <View style={s.card}>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {data.difficulty_breakdown.map(d => (
+                  <View key={d.difficulty} testID={`diff-${d.difficulty}`} style={[s.diffTile, { borderColor: DIFFICULTY_COLORS[d.difficulty] }]}>
+                    <Text style={[s.diffTileNum, { color: DIFFICULTY_COLORS[d.difficulty] }]}>{d.count}</Text>
+                    <Text style={s.diffTileLabel}>{d.difficulty.toUpperCase()}</Text>
+                    <Text style={s.diffTilePct}>%{d.percentage.toFixed(0)}</Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          </View>
+        )}
+
+        {/* Publisher Breakdown */}
+        {data.publisher_breakdown.length > 0 && (
+          <View style={s.section}>
+            <View style={s.sectionHeader}><View style={s.dotAmber} /><Text style={s.sectionTitle}>EN ÇOK HATA — YAYINEVİ</Text></View>
+            <View style={s.card}>
+              {data.publisher_breakdown.slice(0, 6).map(p => {
+                const max = Math.max(...data.publisher_breakdown.map(x => x.count));
+                const pct = max ? p.count / max : 0;
+                return (
+                  <View key={p.publisher} testID={`pub-${p.publisher}`} style={s.pubRow}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
+                      <Text style={s.pubName}>{p.publisher}</Text>
+                      <Text style={s.pubCount}>{p.count} hata</Text>
+                    </View>
+                    <View style={s.barTrack}>
+                      <View style={[s.barFill, { width: `${pct * 100}%`, backgroundColor: '#8B5CF6' }]} />
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+        )}
 
         {/* Topic Alarms */}
         <View style={s.section}>
@@ -427,6 +498,19 @@ const s = StyleSheet.create({
   cbCount: { color: theme.colors.brand, fontSize: 12, fontWeight: '900' },
   barTrack: { height: 6, backgroundColor: theme.colors.surfaceTertiary, borderRadius: 3 },
   barFill: { height: '100%', backgroundColor: theme.colors.brand, borderRadius: 3 },
+  hpRow: { flexDirection: 'row', alignItems: 'flex-start', backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.danger, borderLeftWidth: 4, padding: 12, marginBottom: 8, gap: 10, borderRadius: theme.radius.md },
+  hpBadge: { backgroundColor: theme.colors.danger, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 2, marginTop: 2 },
+  hpBadgeText: { color: '#fff', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
+  hpTopic: { color: theme.colors.onSurface, fontSize: 14, fontWeight: '900' },
+  hpCourse: { color: theme.colors.brand, fontSize: 11, marginTop: 2, fontWeight: '700' },
+  hpMsg: { color: theme.colors.onSurfaceSecondary, fontSize: 12, marginTop: 4, fontStyle: 'italic' },
+  diffTile: { flex: 1, alignItems: 'center', paddingVertical: 12, borderWidth: 1, borderRadius: theme.radius.md, backgroundColor: theme.colors.surfaceTertiary },
+  diffTileNum: { fontSize: 28, fontWeight: '900' },
+  diffTileLabel: { color: theme.colors.onSurface, fontSize: 10, fontWeight: '800', letterSpacing: 1, marginTop: 2 },
+  diffTilePct: { color: theme.colors.onSurfaceSecondary, fontSize: 10, fontWeight: '700', marginTop: 2 },
+  pubRow: { paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: theme.colors.border },
+  pubName: { color: theme.colors.onSurface, fontSize: 13, fontWeight: '700' },
+  pubCount: { color: '#8B5CF6', fontSize: 12, fontWeight: '900' },
   addTrialBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: theme.colors.brand, paddingHorizontal: 10, paddingVertical: 6, borderRadius: theme.radius.sm, marginBottom: 8 },
   addTrialText: { color: theme.colors.onBrand, fontWeight: '900', fontSize: 10, letterSpacing: 1 },
   legendRow: { flexDirection: 'row', justifyContent: 'center', gap: 20, marginTop: 8 },

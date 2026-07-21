@@ -6,13 +6,25 @@ import * as ImagePicker from 'expo-image-picker';
 import { theme } from '@/src/lib/theme';
 import { api } from '@/src/lib/api';
 
-type Q = { id: string; image_base64: string; course: string; topic: string; reason: string; status: string; is_expired: boolean; created_at: string; solution_note?: string | null; solution_image_base64?: string | null };
+type Q = { id: string; image_base64: string; course: string; topic: string; reason: string; status: string; is_expired: boolean; created_at: string; solution_note?: string | null; solution_image_base64?: string | null; publisher?: string | null; difficulty?: string | null; priority?: string };
 
 const REASON_COLORS: Record<string, string> = {
   'Bilgi Eksikliği': '#F59E0B',
   'İşlem Hatası': '#EF4444',
   'Süre Yetmedi': '#8B5CF6',
   'Dikkatsizlik': '#10B981',
+};
+
+export const PRIORITY_COLORS: Record<string, string> = {
+  'Yüksek Öncelik': '#EF4444',
+  'Orta Öncelik': '#F59E0B',
+  'Düşük Öncelik': '#71717A',
+};
+
+export const DIFFICULTY_COLORS: Record<string, string> = {
+  'Kolay': '#10B981',
+  'Orta': '#F59E0B',
+  'Zor': '#EF4444',
 };
 
 export default function HavuzScreen() {
@@ -142,12 +154,20 @@ export default function HavuzScreen() {
               {item.status === 'solved' && (
                 <View style={s.solvedBadge}><Ionicons name="checkmark" size={12} color="#fff" /></View>
               )}
+              {item.priority === 'Yüksek Öncelik' && item.status !== 'solved' && (
+                <View style={s.priorityBadge}><Text style={s.priorityBadgeText}>YÜKSEK</Text></View>
+              )}
               <View style={s.cardMeta}>
                 <View style={[s.reasonDot, { backgroundColor: REASON_COLORS[item.reason] || theme.colors.brand }]} />
                 <View style={{ flex: 1 }}>
                   <Text style={s.cardCourse} numberOfLines={1}>{item.course}</Text>
                   <Text style={s.cardTopic} numberOfLines={1}>{item.topic}</Text>
                 </View>
+                {item.difficulty && (
+                  <View style={[s.diffChip, { borderColor: DIFFICULTY_COLORS[item.difficulty] }]}>
+                    <Text style={[s.diffChipText, { color: DIFFICULTY_COLORS[item.difficulty] }]}>{item.difficulty[0]}</Text>
+                  </View>
+                )}
               </View>
             </Pressable>
           )}
@@ -235,22 +255,32 @@ function AddQuestionModal({ visible, onClose, onCreated }: { visible: boolean; o
   const [image, setImage] = useState<string | null>(null);
   const [courses, setCourses] = useState<Record<string, string[]>>({});
   const [reasons, setReasons] = useState<string[]>([]);
+  const [publishers, setPublishers] = useState<string[]>([]);
+  const [difficulties, setDifficulties] = useState<string[]>([]);
+  const [priorities, setPriorities] = useState<Record<string, Record<string, string>>>({});
   const [course, setCourse] = useState('');
   const [topic, setTopic] = useState('');
   const [reason, setReason] = useState('');
+  const [publisher, setPublisher] = useState('');
+  const [difficulty, setDifficulty] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [step, setStep] = useState<'form' | 'course' | 'topic' | 'reason'>('form');
+  const [step, setStep] = useState<'form' | 'course' | 'topic' | 'reason' | 'publisher' | 'difficulty'>('form');
 
   useEffect(() => {
     if (visible) {
       (async () => {
         try {
           const c = await api.constants();
-          setCourses(c.courses); setReasons(c.reasons);
+          setCourses(c.courses);
+          setReasons(c.reasons);
+          setPublishers(c.publishers || []);
+          setDifficulties(c.difficulties || []);
+          setPriorities(c.topic_priorities || {});
         } catch (e) { console.log(e); }
       })();
-      setImage(null); setCourse(''); setTopic(''); setReason(''); setError(null); setStep('form');
+      setImage(null); setCourse(''); setTopic(''); setReason(''); setPublisher(''); setDifficulty('');
+      setError(null); setStep('form');
     }
   }, [visible]);
 
@@ -272,10 +302,14 @@ function AddQuestionModal({ visible, onClose, onCreated }: { visible: boolean; o
 
   const submit = async () => {
     if (!image) { setError('Fotoğraf gerekli'); return; }
-    if (!course || !topic || !reason) { setError('Tüm alanlar zorunlu'); return; }
+    if (!course || !topic || !reason) { setError('Ders, konu ve sebep zorunlu'); return; }
     setSaving(true); setError(null);
     try {
-      await api.createQuestion({ image_base64: image, course, topic, reason });
+      await api.createQuestion({
+        image_base64: image, course, topic, reason,
+        publisher: publisher || undefined,
+        difficulty: difficulty || undefined,
+      });
       onCreated();
     } catch (e: any) { setError(e.message || 'Kayıt başarısız'); }
     finally { setSaving(false); }
@@ -343,6 +377,27 @@ function AddQuestionModal({ visible, onClose, onCreated }: { visible: boolean; o
                   <Ionicons name="chevron-forward" size={18} color={theme.colors.onSurfaceSecondary} />
                 </Pressable>
 
+                {course && topic && (
+                  <View style={m.priorityHint}>
+                    <View style={[m.priorityDot, { backgroundColor: PRIORITY_COLORS[priorities[course]?.[topic] || 'Orta Öncelik'] }]} />
+                    <Text style={m.priorityHintText}>
+                      ÖSYM ÖNCELİĞİ: {priorities[course]?.[topic] || 'Orta Öncelik'}
+                    </Text>
+                  </View>
+                )}
+
+                <Text style={m.lbl}>YAYINEVİ (OPSİYONEL)</Text>
+                <Pressable testID="select-publisher" style={m.dropdown} onPress={() => setStep('publisher')}>
+                  <Text style={[m.ddText, !publisher && { color: theme.colors.muted }]}>{publisher || 'Yayınevi Seçiniz'}</Text>
+                  <Ionicons name="chevron-forward" size={18} color={theme.colors.onSurfaceSecondary} />
+                </Pressable>
+
+                <Text style={m.lbl}>ZORLUK SEVİYESİ (OPSİYONEL)</Text>
+                <Pressable testID="select-difficulty" style={m.dropdown} onPress={() => setStep('difficulty')}>
+                  <Text style={[m.ddText, !difficulty && { color: theme.colors.muted }]}>{difficulty || 'Zorluk Seçiniz'}</Text>
+                  <Ionicons name="chevron-forward" size={18} color={theme.colors.onSurfaceSecondary} />
+                </Pressable>
+
                 {error && <Text style={m.err}>{error}</Text>}
 
                 <Pressable testID="submit-question" style={[m.submit, saving && { opacity: 0.6 }]} onPress={submit} disabled={saving}>
@@ -392,6 +447,43 @@ function AddQuestionModal({ visible, onClose, onCreated }: { visible: boolean; o
                 )}
               />
             )}
+
+            {step === 'publisher' && (
+              <FlatList
+                data={['(Seçme)', ...publishers]}
+                keyExtractor={i => i}
+                renderItem={({ item }) => (
+                  <Pressable
+                    testID={`opt-publisher-${item}`}
+                    style={m.optRow}
+                    onPress={() => { setPublisher(item === '(Seçme)' ? '' : item); setStep('form'); }}
+                  >
+                    <Text style={m.optText}>{item}</Text>
+                    {publisher === item && <Ionicons name="checkmark" size={20} color={theme.colors.brand} />}
+                  </Pressable>
+                )}
+              />
+            )}
+
+            {step === 'difficulty' && (
+              <FlatList
+                data={['(Seçme)', ...difficulties]}
+                keyExtractor={i => i}
+                renderItem={({ item }) => (
+                  <Pressable
+                    testID={`opt-difficulty-${item}`}
+                    style={m.optRow}
+                    onPress={() => { setDifficulty(item === '(Seçme)' ? '' : item); setStep('form'); }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                      <View style={[m.diffDot, { backgroundColor: DIFFICULTY_COLORS[item] || theme.colors.muted }]} />
+                      <Text style={m.optText}>{item}</Text>
+                    </View>
+                    {difficulty === item && <Ionicons name="checkmark" size={20} color={theme.colors.brand} />}
+                  </Pressable>
+                )}
+              />
+            )}
           </KeyboardAvoidingView>
         </View>
       </View>
@@ -415,6 +507,24 @@ function DetailModal({ q, onClose, onSolve, onDelete }: { q: Q | null; onClose: 
               <Text style={m.metaLbl}>DERS</Text><Text style={m.metaVal}>{q.course}</Text>
               <Text style={m.metaLbl}>KONU</Text><Text style={m.metaVal}>{q.topic}</Text>
               <Text style={m.metaLbl}>HATA SEBEBİ</Text><Text style={m.metaVal}>{q.reason}</Text>
+              <Text style={m.metaLbl}>ÖSYM ÖNCELİĞİ</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                <View style={[m.priBadge, { backgroundColor: PRIORITY_COLORS[q.priority || 'Orta Öncelik'] }]}>
+                  <Text style={m.priBadgeText}>{(q.priority || 'Orta Öncelik').toUpperCase()}</Text>
+                </View>
+              </View>
+              {q.publisher && (
+                <>
+                  <Text style={m.metaLbl}>YAYINEVİ</Text>
+                  <Text style={m.metaVal}>{q.publisher}</Text>
+                </>
+              )}
+              {q.difficulty && (
+                <>
+                  <Text style={m.metaLbl}>ZORLUK</Text>
+                  <Text style={[m.metaVal, { color: DIFFICULTY_COLORS[q.difficulty] || theme.colors.onSurface }]}>{q.difficulty}</Text>
+                </>
+              )}
               <Text style={m.metaLbl}>DURUM</Text>
               <Text style={[m.metaVal, { color: q.status === 'solved' ? theme.colors.success : (q.is_expired ? theme.colors.danger : theme.colors.brand) }]}>
                 {q.status === 'solved' ? 'Çözüldü' : (q.is_expired ? 'Süresi Geçti' : 'Bekliyor')}
@@ -581,10 +691,14 @@ const s = StyleSheet.create({
   expiredBadge: { position: 'absolute', top: 6, left: 6, backgroundColor: theme.colors.danger, paddingHorizontal: 6, paddingVertical: 2 },
   expiredText: { color: '#fff', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
   solvedBadge: { position: 'absolute', top: 6, right: 6, backgroundColor: theme.colors.success, width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: theme.radius.pill },
+  priorityBadge: { position: 'absolute', bottom: 44, right: 6, backgroundColor: '#EF4444', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 2 },
+  priorityBadgeText: { color: '#fff', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
   cardMeta: { flexDirection: 'row', alignItems: 'center', padding: 8, gap: 8 },
   reasonDot: { width: 8, height: 8, borderRadius: 4 },
   cardCourse: { color: theme.colors.onSurface, fontSize: 11, fontWeight: '800' },
   cardTopic: { color: theme.colors.onSurfaceSecondary, fontSize: 10 },
+  diffChip: { borderWidth: 1, width: 20, height: 20, alignItems: 'center', justifyContent: 'center', borderRadius: theme.radius.sm },
+  diffChipText: { fontSize: 10, fontWeight: '900' },
 });
 
 const m = StyleSheet.create({
@@ -609,6 +723,12 @@ const m = StyleSheet.create({
   metaBlock: { marginTop: 16, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, padding: 12, borderRadius: theme.radius.md },
   metaLbl: { color: theme.colors.onSurfaceSecondary, fontSize: 10, fontWeight: '700', letterSpacing: 1.5, marginTop: 8 },
   metaVal: { color: theme.colors.onSurface, fontSize: 14, fontWeight: '700', marginTop: 2 },
+  priorityHint: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, paddingHorizontal: 4 },
+  priorityDot: { width: 8, height: 8, borderRadius: 4 },
+  priorityHintText: { color: theme.colors.onSurfaceSecondary, fontSize: 10, fontWeight: '700', letterSpacing: 1 },
+  diffDot: { width: 8, height: 8, borderRadius: 4 },
+  priBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 2 },
+  priBadgeText: { color: '#fff', fontSize: 10, fontWeight: '900', letterSpacing: 1 },
   solBlock: { marginTop: 16, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.success, borderLeftWidth: 4, padding: 12, borderRadius: theme.radius.md },
   solHead: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 },
   solHeadText: { color: theme.colors.success, fontSize: 11, fontWeight: '800', letterSpacing: 1.5 },

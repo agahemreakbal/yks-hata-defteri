@@ -6,8 +6,14 @@ import { theme } from '@/src/lib/theme';
 import { api } from '@/src/lib/api';
 import { useAuth } from '@/src/lib/auth-context';
 
-type Task = { id: string; course: string; topic: string; question_count: number; status: string; is_critical: boolean };
+type Task = { id: string; course: string; topic: string; question_count: number; status: string; is_critical: boolean; priority?: string };
 type CriticalQ = { id: string; image_base64: string; course: string; topic: string; reason: string };
+
+const PRIORITY_COLORS: Record<string, string> = {
+  'Yüksek Öncelik': '#EF4444',
+  'Orta Öncelik': '#F59E0B',
+  'Düşük Öncelik': '#71717A',
+};
 
 export default function PanelScreen() {
   const { user, refresh, logout } = useAuth();
@@ -128,11 +134,16 @@ export default function PanelScreen() {
             </View>
           ) : (
             tasks.map(t => (
-              <View key={t.id} testID={`task-item-${t.course}-${t.topic}`} style={[s.taskRow, t.is_critical && s.taskRowCritical]}>
+              <View key={t.id} testID={`task-item-${t.course}-${t.topic}`} style={[s.taskRow, t.is_critical && s.taskRowCritical, !t.is_critical && t.priority === 'Yüksek Öncelik' && s.taskRowHighPri]}>
                 <View style={{ flex: 1 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     <Text style={s.taskCourse}>{t.course}</Text>
                     {t.is_critical && <View style={s.tag}><Text style={s.tagText}>KRİTİK</Text></View>}
+                    {t.priority && t.priority !== 'Orta Öncelik' && (
+                      <View style={[s.priTag, { backgroundColor: PRIORITY_COLORS[t.priority] }]}>
+                        <Text style={s.priTagText}>{t.priority === 'Yüksek Öncelik' ? 'YÜKSEK' : 'DÜŞÜK'}</Text>
+                      </View>
+                    )}
                   </View>
                   <Text style={s.taskTopic}>{t.topic} — {t.question_count} soru</Text>
                   {t.status !== 'pending' && (
@@ -235,6 +246,9 @@ const s = StyleSheet.create({
   critTopic: { color: theme.colors.onSurfaceSecondary, fontSize: 11, marginTop: 2 },
   taskRow: { backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, padding: theme.spacing.md, borderRadius: theme.radius.md, marginBottom: theme.spacing.sm },
   taskRowCritical: { borderColor: theme.colors.danger, borderLeftWidth: 4 },
+  taskRowHighPri: { borderColor: theme.colors.danger, borderLeftWidth: 4, borderLeftColor: '#EF4444' },
+  priTag: { paddingHorizontal: 6, paddingVertical: 2 },
+  priTagText: { color: '#fff', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
   taskCourse: { color: theme.colors.onSurface, fontSize: 14, fontWeight: '800' },
   taskTopic: { color: theme.colors.onSurfaceSecondary, fontSize: 13, marginTop: 2 },
   taskStatus: { fontSize: 12, marginTop: 6, fontWeight: '700' },

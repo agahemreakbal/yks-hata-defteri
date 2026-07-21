@@ -56,6 +56,67 @@ YKS_COURSES: Dict[str, List[str]] = {
 
 ERROR_REASONS = ['Bilgi Eksikliği', 'İşlem Hatası', 'Süre Yetmedi', 'Dikkatsizlik']
 
+# ÖSYM Yayınevi listesi
+PUBLISHERS = ['3D', 'Bilgi Sarmal', 'Orijinal', 'Karekök', 'Aydın', 'Palme', 'Diğer']
+
+# Zorluk seviyeleri
+DIFFICULTIES = ['Kolay', 'Orta', 'Zor']
+
+# Topic priority tags. Anything not listed defaults to 'Orta Öncelik'.
+HIGH_PRIORITY_TOPICS = {
+    'TYT Matematik': ['Problemler', 'Fonksiyonlar', 'Denklem Çözme', 'Kümeler', 'Rasyonel Sayılar', 'Üslü Sayılar', 'Köklü Sayılar', 'Çarpanlara Ayırma', 'Olasılık', 'Permütasyon-Kombinasyon'],
+    'TYT Geometri': ['Üçgende Açılar', 'Dik Üçgen', 'Özel Üçgenler', 'Çember ve Daire', 'Dörtgenler', 'Analitik Geometri'],
+    'TYT Türkçe': ['Paragraf', 'Sözcükte Anlam', 'Cümlede Anlam', 'Anlatım Bozukluğu'],
+    'TYT Fizik': ['Hareket', 'Dinamik', 'İş-Güç-Enerji', 'Elektrik Akımı', 'Basınç'],
+    'TYT Kimya': ['Atom ve Yapısı', 'Periyodik Sistem', 'Kimyasal Türler Arası Etkileşim', 'Asit-Baz-Tuz'],
+    'TYT Biyoloji': ['Hücre', 'Kalıtım', 'Canlıların Temel Bileşenleri'],
+    'TYT Tarih': ['Osmanlı Kuruluş', 'Osmanlı Yükselme', 'Kurtuluş Savaşı', 'Atatürk İlkeleri'],
+    'TYT Coğrafya': ['İklim', 'Yer Şekilleri', 'Türkiye Coğrafyası', 'Nüfus'],
+    'TYT Felsefe': ['Bilgi Felsefesi', 'Ahlak Felsefesi', 'Mantık'],
+    'AYT Matematik': ['Türev', 'İntegral', 'Limit', 'Fonksiyonlar', 'Logaritma', 'Polinomlar', 'İkinci Dereceden Denklemler'],
+    'AYT Geometri': ['Analitik Geometri', 'Çember ve Daire', 'Katı Cisimler'],
+    'AYT Fizik': ['Elektrik Alan', 'Manyetik Alan', 'Dalga Mekaniği', 'Hareket', 'Kuvvet-Tork-Denge'],
+    'AYT Kimya': ['Kimyasal Tepkimelerde Denge', 'Asit-Baz Dengesi', 'Organik Kimya', 'Kimyasal Tepkimelerde Hız', 'Modern Atom Teorisi'],
+    'AYT Biyoloji': ['Sinir Sistemi', 'Genden Proteine', 'Kalıtım', 'Nükleik Asitler', 'Dolaşım'],
+    'AYT Edebiyat': ['Divan Edebiyatı', 'Cumhuriyet Dönemi', 'Milli Edebiyat', 'Tanzimat Edebiyatı'],
+    'AYT Tarih': ['İnkılap Tarihi', 'Osmanlı Devleti Değişim', 'Dünya Gücü Osmanlı'],
+    'AYT Coğrafya': ['Türkiye Ekonomisi', 'Şehir ve Ekonomi', 'Bölgeler ve Ülkeler'],
+    'AYT Felsefe': ['20. Yüzyıl Felsefesi', '15-17 Felsefe'],
+}
+
+LOW_PRIORITY_TOPICS = {
+    'TYT Matematik': ['Temel Kavramlar', 'Sayı Basamakları'],
+    'TYT Geometri': ['Deltoid'],
+    'TYT Türkçe': ['Edat-Bağlaç-Ünlem'],
+    'TYT Felsefe': ['Sosyoloji', 'Psikoloji'],
+    'AYT Edebiyat': ['Fecr-i Ati'],
+    'AYT Felsefe': ['MÖ 6-MS 2 Felsefe', 'MS 2-15 Felsefe'],
+}
+
+# Approximate ÖSYM question count per high-priority topic (used in alerts).
+# Falls back to 2-3 if not listed.
+TOPIC_EXAM_COUNT = {
+    ('AYT Matematik', 'Türev'): '3-4',
+    ('AYT Matematik', 'İntegral'): '3-4',
+    ('AYT Matematik', 'Limit'): '2-3',
+    ('AYT Matematik', 'Fonksiyonlar'): '2-3',
+    ('TYT Matematik', 'Problemler'): '4-5',
+    ('TYT Matematik', 'Fonksiyonlar'): '2-3',
+    ('TYT Türkçe', 'Paragraf'): '15-20',
+    ('TYT Geometri', 'Üçgende Açılar'): '2-3',
+    ('TYT Fizik', 'Hareket'): '2-3',
+    ('AYT Fizik', 'Elektrik Alan'): '2-3',
+    ('AYT Kimya', 'Organik Kimya'): '3-4',
+    ('AYT Biyoloji', 'Genden Proteine'): '2-3',
+}
+
+def topic_priority(course: str, topic: str) -> str:
+    if topic in HIGH_PRIORITY_TOPICS.get(course, []):
+        return 'Yüksek Öncelik'
+    if topic in LOW_PRIORITY_TOPICS.get(course, []):
+        return 'Düşük Öncelik'
+    return 'Orta Öncelik'
+
 # Spaced repetition intervals (in days) - retention windows
 SR_INTERVALS = [1, 3, 7, 14, 30]
 
@@ -83,6 +144,8 @@ class QuestionCreate(BaseModel):
     course: str
     topic: str
     reason: str
+    publisher: Optional[str] = None
+    difficulty: Optional[str] = None
 
 class QuestionOut(BaseModel):
     id: str
@@ -90,13 +153,16 @@ class QuestionOut(BaseModel):
     course: str
     topic: str
     reason: str
-    status: str  # 'pending' | 'solved'
+    status: str
     created_at: str
     next_review_date: str
     review_count: int
     is_expired: bool
     solution_note: Optional[str] = None
     solution_image_base64: Optional[str] = None
+    publisher: Optional[str] = None
+    difficulty: Optional[str] = None
+    priority: str = 'Orta Öncelik'
 
 class SolveIn(BaseModel):
     solution_note: Optional[str] = None
@@ -123,6 +189,7 @@ class TaskItem(BaseModel):
     question_count: int
     status: str  # 'pending' | 'completed' | 'postponed'
     is_critical: bool  # true if includes expired questions
+    priority: str = 'Orta Öncelik'
 
 # ---------- Helpers ----------
 def hash_password(p: str) -> str:
@@ -193,11 +260,20 @@ async def me(user=Depends(get_current_user)):
 # ---------- Constants ----------
 @api_router.get('/constants')
 async def constants():
-    return {'courses': YKS_COURSES, 'reasons': ERROR_REASONS}
+    # Build topic_priorities as nested map: {course: {topic: priority}}
+    topic_priorities: Dict[str, Dict[str, str]] = {}
+    for course, topics in YKS_COURSES.items():
+        topic_priorities[course] = {t: topic_priority(course, t) for t in topics}
+    return {
+        'courses': YKS_COURSES,
+        'reasons': ERROR_REASONS,
+        'publishers': PUBLISHERS,
+        'difficulties': DIFFICULTIES,
+        'topic_priorities': topic_priorities,
+    }
 
 # ---------- Questions ----------
 def _q_to_out(q: Dict[str, Any]) -> QuestionOut:
-    created = datetime.fromisoformat(q['created_at'])
     next_review = datetime.fromisoformat(q['next_review_date'])
     is_expired = q['status'] == 'pending' and datetime.now(timezone.utc) > next_review
     return QuestionOut(
@@ -207,6 +283,9 @@ def _q_to_out(q: Dict[str, Any]) -> QuestionOut:
         is_expired=is_expired,
         solution_note=q.get('solution_note'),
         solution_image_base64=q.get('solution_image_base64'),
+        publisher=q.get('publisher'),
+        difficulty=q.get('difficulty'),
+        priority=topic_priority(q['course'], q['topic']),
     )
 
 @api_router.post('/questions', response_model=QuestionOut)
@@ -217,6 +296,10 @@ async def create_question(body: QuestionCreate, user=Depends(get_current_user)):
         raise HTTPException(400, 'Geçersiz konu')
     if body.reason not in ERROR_REASONS:
         raise HTTPException(400, 'Geçersiz sebep')
+    if body.publisher is not None and body.publisher not in PUBLISHERS:
+        raise HTTPException(400, 'Geçersiz yayınevi')
+    if body.difficulty is not None and body.difficulty not in DIFFICULTIES:
+        raise HTTPException(400, 'Geçersiz zorluk seviyesi')
     now = datetime.now(timezone.utc)
     next_review = calc_next_review(now, 0)
     qid = str(uuid.uuid4())
@@ -231,6 +314,8 @@ async def create_question(body: QuestionCreate, user=Depends(get_current_user)):
         'created_at': now.isoformat(),
         'next_review_date': next_review.isoformat(),
         'review_count': 0,
+        'publisher': body.publisher,
+        'difficulty': body.difficulty,
     }
     await db.questions.insert_one(doc)
     doc.pop('_id', None)
@@ -413,6 +498,41 @@ async def analytics_summary(user=Depends(get_current_user)):
     course_breakdown = [{'course': c, 'total': s['total'], 'solved': s['solved']}
                         for c, s in sorted(course_stats.items(), key=lambda x: -x[1]['total'])]
 
+    # Publisher breakdown (skip nulls)
+    pub_counts: Dict[str, int] = {}
+    for q in all_q:
+        p = q.get('publisher')
+        if p:
+            pub_counts[p] = pub_counts.get(p, 0) + 1
+    publisher_breakdown = [{'publisher': p, 'count': c}
+                           for p, c in sorted(pub_counts.items(), key=lambda x: -x[1])]
+
+    # Difficulty breakdown
+    diff_counts: Dict[str, int] = {d: 0 for d in DIFFICULTIES}
+    for q in all_q:
+        d = q.get('difficulty')
+        if d in diff_counts:
+            diff_counts[d] += 1
+    total_with_diff = sum(diff_counts.values())
+    difficulty_breakdown = [
+        {'difficulty': d, 'count': diff_counts[d],
+         'percentage': round(diff_counts[d] / total_with_diff * 100, 1) if total_with_diff else 0}
+        for d in DIFFICULTIES
+    ]
+
+    # High priority topic alerts (>= 2 errors on Yüksek Öncelik topic)
+    hp_map: Dict[str, Dict[str, Any]] = {}
+    for q in all_q:
+        if topic_priority(q['course'], q['topic']) != 'Yüksek Öncelik':
+            continue
+        key = f"{q['course']}|{q['topic']}"
+        if key not in hp_map:
+            hp_map[key] = {'course': q['course'], 'topic': q['topic'], 'count': 0,
+                           'exam_count': TOPIC_EXAM_COUNT.get((q['course'], q['topic']), '2-3')}
+        hp_map[key]['count'] += 1
+    high_priority_alerts = sorted([h for h in hp_map.values() if h['count'] >= 2],
+                                   key=lambda x: -x['count'])
+
     return {
         'total_questions': total,
         'solved': solved,
@@ -421,6 +541,9 @@ async def analytics_summary(user=Depends(get_current_user)):
         'topic_alarms': topic_alarms,
         'predicted_score': predicted_score,
         'course_breakdown': course_breakdown,
+        'publisher_breakdown': publisher_breakdown,
+        'difficulty_breakdown': difficulty_breakdown,
+        'high_priority_alerts': high_priority_alerts,
     }
 
 # ---------- Trials (Deneme) ----------

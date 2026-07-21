@@ -53,7 +53,7 @@ export const api = {
   constants: () => request<{ courses: Record<string, string[]>; reasons: string[] }>('/constants', {}, false),
   listQuestions: (statusFilter?: string) =>
     request<any[]>(`/questions${statusFilter ? `?status_filter=${statusFilter}` : ''}`),
-  createQuestion: (body: { image_base64: string; course: string; topic: string; reason: string }) =>
+  createQuestion: (body: { image_base64: string; course: string; topic: string; reason: string; publisher?: string; difficulty?: string }) =>
     request<any>('/questions', { method: 'POST', body: JSON.stringify(body) }),
   solveQuestion: (qid: string, body?: { solution_note?: string; solution_image_base64?: string }) =>
     request<any>(`/questions/${qid}/solve`, {
