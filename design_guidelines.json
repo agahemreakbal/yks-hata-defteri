@@ -1,0 +1,149 @@
+{
+  "app_name": "YKS Akıllı Hata Defteri",
+  "personality": "7 Dark-First Utility DARK",
+  "personality_one_liner": "A high-contrast, tactical operational surface designed for rapid error tracking, ruthless efficiency, and zero decorative friction.",
+  "color": {
+    "surface": "#0A0A0F",
+    "onSurface": "#F4F4F5",
+    "surfaceSecondary": "#18181B",
+    "onSurfaceSecondary": "#A1A1AA",
+    "surfaceTertiary": "#27272A",
+    "onSurfaceTertiary": "#D4D4D8",
+    "surfaceInverse": "#FAFAFA",
+    "onSurfaceInverse": "#09090B",
+    "brand": "#F59E0B",
+    "brandPrimary": "#F59E0B",
+    "onBrandPrimary": "#18181B",
+    "brandSecondary": "#EF4444",
+    "onBrandSecondary": "#FFFFFF",
+    "brandTertiary": "#3F3F46",
+    "onBrandTertiary": "#F4F4F5",
+    "success": "#10B981",
+    "onSuccess": "#064E3B",
+    "warning": "#F59E0B",
+    "onWarning": "#451A03",
+    "error": "#EF4444",
+    "onError": "#7F1D1D",
+    "info": "#3B82F6",
+    "onInfo": "#EFF6FF",
+    "border": "#27272A",
+    "borderStrong": "#52525B",
+    "divider": "#27272A"
+  },
+  "typography": {
+    "displayFontFamily": "Barlow Condensed",
+    "textFontFamily": "Satoshi",
+    "scale": {
+      "sm": 12,
+      "base": 14,
+      "lg": 16,
+      "xl": 20,
+      "2xl": 24
+    }
+  },
+  "spacing": {
+    "rule": "Use rigid grids, exposed structure, and deliberate visual tension. Avoid soft floating cards. Prefer edge-to-edge dividers and tightly grouped control modules.",
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "2xl": 32,
+    "3xl": 48
+  },
+  "radius_tokens": {
+    "sm": 4,
+    "md": 8,
+    "lg": 12,
+    "pill": 999
+  },
+  "shadow_tier": "0",
+  "navigation": "bottom_tabs",
+  "icon_set": "Phosphor",
+  "glassmorphism": {
+    "enabled": "false",
+    "do's": [
+      "Avoid glassmorphism completely. This is a Dark-First Utility app. Use solid color blocks (#18181B or #27272A) for elevated surfaces and rigid dividers for separation."
+    ],
+    "dont's": [
+      "Do not use blur or frosted glass on any component, including tab bars or headers."
+    ]
+  },
+  "platform_libraries": {
+    "glass": {
+      "ios": "none",
+      "android": "none",
+      "low_end_android_fallback": "solid surfaceSecondary"
+    },
+    "image": "expo-image",
+    "blur": "expo-blur",
+    "bottom_sheet": "@gorhom/bottom-sheet",
+    "animation": "react-native-reanimated",
+    "gesture": "react-native-gesture-handler"
+  },
+  "screens": [
+    {
+      "name": "Auth",
+      "purpose": "Strictly functional login and registration screen for students.",
+      "states": {
+        "loading": "Centered minimalist spinner in Amber.",
+        "empty": "N/A",
+        "error": "Hard red border on input fields and inline text error message."
+      },
+      "layout": "Simple column layout. Large display text for title ('YKS AKILLI HATA DEFTERİ'). Sharp input fields with strict borders. Large full-width primary button."
+    },
+    {
+      "name": "Panel (Dashboard)",
+      "purpose": "A live operational surface displaying daily tasks and tracking consecutive study streaks.",
+      "states": {
+        "loading": "Skeleton loaders matching card dimensions with hard edges.",
+        "empty": "Empty state illustration of a notebook, with text 'No pending tasks today. Great job.'",
+        "error": "Centered error message with a sharp 'Retry' button."
+      },
+      "layout": "Root view uses deep dark background. Top section features a large, oversized 'Streak Counter' using Barlow Condensed. Below is the 'Critical Repeat / Alarm' section highlighted with a sharp 1pt #EF4444 border. The daily task list consists of edge-to-edge rows separated by dividers, each featuring strict [Completed] and [Postpone] buttons."
+    },
+    {
+      "name": "Havuz (Question Pool)",
+      "purpose": "A structured repository and data entry form for logging failed YKS questions.",
+      "states": {
+        "loading": "Grid skeleton with sharp corners.",
+        "empty": "Dark themed stack of flashcards graphic. Text: 'Your question pool is empty. Log a failed question.'",
+        "error": "Error banner at the top of the pool."
+      },
+      "layout": "Floating Action Button (Amber) for 'Fast Data Entry'. The list is a strict 2-column masonry or grid of uploaded images. Expired/Alarm items have a solid red (#EF4444) badge/overlay. The data entry form is a bottom sheet with sharp inputs and strict dropdowns (Course, Topic, Reason) and a prominent 'Upload Image' block."
+    },
+    {
+      "name": "Analiz (Analytics)",
+      "purpose": "Performance tracking, highlighting root causes and predictive scoring.",
+      "states": {
+        "loading": "Skeleton chart placeholders.",
+        "empty": "N/A",
+        "error": "Failed to load analytics data text with retry CTA."
+      },
+      "layout": "Dense data dashboard. Top: 'Predicted YKS Score' taking up massive screen real estate in Barlow Condensed. Middle: 'Root Cause Analysis' pie/bar charts using high-contrast solid colors. Bottom: 'Topic Alarm System' presented as a strict list of courses with >3 errors, tagged in red."
+    }
+  ],
+  "images": {
+    "dashboard_empty": {
+      "url": "https://images.unsplash.com/photo-1617600433693-eef3435282a9?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1Mjh8MHwxfHNlYXJjaHwxfHxub3RlYm9vayUyMHRhcmdldCUyMGRhcmslMjBiYWNrZ3JvdW5kfGVufDB8fHx8MTc4NDY1NDA2Mnww&ixlib=rb-4.1.0&q=85",
+      "alt": "Dark minimalist notebook overview"
+    },
+    "pool_empty": {
+      "url": "https://images.unsplash.com/photo-1617783919078-b4d1cffde0b5?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NzB8MHwxfHNlYXJjaHwxfHxlbXB0eSUyMGZsYXNoY2FyZHMlMjBzdGFjayUyMGRhcmslMjBtb2RlfGVufDB8fHx8MTc4NDY1NDA2Mnww&ixlib=rb-4.1.0&q=85",
+      "alt": "Dark flashcards stack"
+    },
+    "analytics_header": {
+      "url": "https://images.pexels.com/photos/27141317/pexels-photo-27141317.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "alt": "Abstract dark dashboard metric chart"
+    }
+  },
+  "instructions_to_main_agent": [
+    "Strictly follow the Dark-First Utility DARK personality. Ensure zero glassmorphism; use solid dark surfaces (#18181B or #27272A) and strict 1pt borders (#27272A) for separation.",
+    "BANNED COLORS: All blues and purples. We are strictly using an Amber (#F59E0B) primary accent for actions and a Signal Red (#EF4444) for the 'Critical Repeat' and 'Topic Alarm' sections.",
+    "Typography: Use 'Barlow Condensed' for all metrics, numbers, the Streak Counter, and Predicted YKS score. Use 'Satoshi' for body text, dropdowns, and form labels.",
+    "In the Panel (Dashboard), the Critical Repeat/Alarm section must be visually distinct, ideally with a hard red border or solid red warning tag, separating it from standard tasks.",
+    "The Data Entry form inside 'Havuz' must enforce strict dropdowns for Course Name, Topic Name, and Error Reason (Knowledge Gap, Calculation Error, Time Limit, Carelessness).",
+    "Analytics screens should heavily feature high-impact numeric typography and clean, rigid data visualizations without soft drop shadows or gradients.",
+    "Translate UI strings into Turkish per the problem statement (e.g., 'Tamamlandı' for Completed, 'Ertele' for Postpone, 'Bilgi Eksikliği' for Knowledge Gap). Tabs should be named: Panel, Havuz, Analiz."
+  ]
+}
