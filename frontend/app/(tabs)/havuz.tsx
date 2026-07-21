@@ -21,6 +21,8 @@ export default function HavuzScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
   const [detail, setDetail] = useState<Q | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<Q | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [filter, setFilter] = useState<'all' | 'pending' | 'solved' | 'expired'>('all');
 
   const load = useCallback(async () => {
@@ -51,8 +53,14 @@ export default function HavuzScreen() {
   };
 
   const deleteOne = async (id: string) => {
-    try { await api.deleteQuestion(id); setDetail(null); await load(); }
-    catch (e) { console.log(e); }
+    setDeleting(true);
+    try {
+      await api.deleteQuestion(id);
+      setConfirmDelete(null);
+      setDetail(null);
+      await load();
+    } catch (e) { console.log(e); }
+    finally { setDeleting(false); }
   };
 
   if (loading) {
@@ -154,9 +162,63 @@ export default function HavuzScreen() {
         q={detail}
         onClose={() => setDetail(null)}
         onSolve={() => detail && solveOne(detail.id)}
-        onDelete={() => detail && deleteOne(detail.id)}
+        onDelete={() => detail && setConfirmDelete(detail)}
+      />
+
+      <ConfirmDeleteSheet
+        q={confirmDelete}
+        deleting={deleting}
+        onCancel={() => setConfirmDelete(null)}
+        onConfirm={() => confirmDelete && deleteOne(confirmDelete.id)}
       />
     </SafeAreaView>
+  );
+}
+
+// ---------------- Confirm Delete Bottom Sheet ----------------
+function ConfirmDeleteSheet({ q, deleting, onCancel, onConfirm }: { q: Q | null; deleting: boolean; onCancel: () => void; onConfirm: () => void }) {
+  if (!q) return null;
+  return (
+    <Modal visible={!!q} animationType="fade" transparent onRequestClose={onCancel}>
+      <Pressable style={cd.overlay} onPress={deleting ? undefined : onCancel}>
+        <Pressable style={cd.sheet} onPress={() => {}}>
+          <View style={cd.handle} />
+          <View style={cd.iconWrap}>
+            <Ionicons name="warning" size={28} color={theme.colors.danger} />
+          </View>
+          <Text style={cd.title}>SORUYU SİL</Text>
+          <Text style={cd.body}>
+            <Text style={cd.bodyBold}>{q.course}</Text> — {q.topic}{'\n'}
+            Bu soru kalıcı olarak silinecek. Devam edilsin mi?
+          </Text>
+          <View style={cd.btnRow}>
+            <Pressable
+              testID="confirm-delete-cancel"
+              style={[cd.btnCancel, deleting && { opacity: 0.5 }]}
+              onPress={onCancel}
+              disabled={deleting}
+            >
+              <Text style={cd.btnCancelText}>VAZGEÇ</Text>
+            </Pressable>
+            <Pressable
+              testID="confirm-delete-confirm"
+              style={[cd.btnConfirm, deleting && { opacity: 0.6 }]}
+              onPress={onConfirm}
+              disabled={deleting}
+            >
+              {deleting ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <>
+                  <Ionicons name="trash" size={16} color="#fff" />
+                  <Text style={cd.btnConfirmText}>SİL</Text>
+                </>
+              )}
+            </Pressable>
+          </View>
+        </Pressable>
+      </Pressable>
+    </Modal>
   );
 }
 
@@ -417,4 +479,20 @@ const m = StyleSheet.create({
   metaBlock: { marginTop: 16, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, padding: 12, borderRadius: theme.radius.md },
   metaLbl: { color: theme.colors.onSurfaceSecondary, fontSize: 10, fontWeight: '700', letterSpacing: 1.5, marginTop: 8 },
   metaVal: { color: theme.colors.onSurface, fontSize: 14, fontWeight: '700', marginTop: 2 },
+});
+
+
+const cd = StyleSheet.create({
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', justifyContent: 'flex-end' },
+  sheet: { backgroundColor: theme.colors.surfaceSecondary, borderTopLeftRadius: 16, borderTopRightRadius: 16, borderTopWidth: 1, borderLeftWidth: 1, borderRightWidth: 1, borderColor: theme.colors.borderStrong, padding: 20, paddingBottom: 32, alignItems: 'center' },
+  handle: { width: 40, height: 4, backgroundColor: theme.colors.borderStrong, borderRadius: 2, marginBottom: 16 },
+  iconWrap: { width: 56, height: 56, backgroundColor: '#7F1D1D', borderRadius: 28, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  title: { color: theme.colors.onSurface, fontSize: 18, fontWeight: '900', letterSpacing: 1.5, marginBottom: 8 },
+  body: { color: theme.colors.onSurfaceSecondary, fontSize: 13, textAlign: 'center', lineHeight: 20, marginBottom: 20, paddingHorizontal: 12 },
+  bodyBold: { color: theme.colors.onSurface, fontWeight: '800' },
+  btnRow: { flexDirection: 'row', gap: 10, width: '100%' },
+  btnCancel: { flex: 1, backgroundColor: theme.colors.surfaceTertiary, borderWidth: 1, borderColor: theme.colors.border, padding: 14, alignItems: 'center', borderRadius: theme.radius.sm },
+  btnCancelText: { color: theme.colors.onSurface, fontWeight: '800', letterSpacing: 1.5, fontSize: 12 },
+  btnConfirm: { flex: 1, backgroundColor: theme.colors.danger, padding: 14, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 6, borderRadius: theme.radius.sm },
+  btnConfirmText: { color: '#fff', fontWeight: '900', letterSpacing: 1.5, fontSize: 12 },
 });
