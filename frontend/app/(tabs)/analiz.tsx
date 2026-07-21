@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl, ActivityIndicator, Dimensions } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, ActivityIndicator, Dimensions, Pressable, TextInput, Modal, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { G, Path, Circle, Rect, Line, Text as SvgText } from 'react-native-svg';
+import Svg, { G, Path, Circle, Line, Text as SvgText } from 'react-native-svg';
+import { Ionicons } from '@expo/vector-icons';
 import { theme } from '@/src/lib/theme';
 import { api } from '@/src/lib/api';
+
+type Trial = { id: string; name: string; date: string; tyt_net: number; ayt_net: number; created_at: string };
 
 type Summary = {
   total_questions: number;
@@ -26,15 +29,25 @@ const W = Dimensions.get('window').width;
 
 export default function AnalizScreen() {
   const [data, setData] = useState<Summary | null>(null);
+  const [trials, setTrials] = useState<Trial[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [showTrialForm, setShowTrialForm] = useState(false);
 
   const load = useCallback(async () => {
-    try { setData(await api.analyticsSummary()); } catch (e) { console.log(e); }
+    try {
+      const [s, t] = await Promise.all([api.analyticsSummary(), api.listTrials()]);
+      setData(s);
+      setTrials(t);
+    } catch (e) { console.log(e); }
   }, []);
 
   useEffect(() => { (async () => { await load(); setLoading(false); })(); }, [load]);
   const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
+
+  const deleteTrial = async (id: string) => {
+    try { await api.deleteTrial(id); await load(); } catch (e) { console.log(e); }
+  };
 
   if (loading || !data) return <SafeAreaView style={s.root}><View style={s.center}><ActivityIndicator size="large" color={theme.colors.brand} /></View></SafeAreaView>;
 
@@ -119,6 +132,52 @@ export default function AnalizScreen() {
           )}
         </View>
 
+        {/* Trial Score Logger */}
+        <View style={s.section}>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <View style={s.sectionHeader}>
+              <View style={s.dotAmber} />
+              <Text style={s.sectionTitle}>DENEME NET TAKİPÇİSİ</Text>
+            </View>
+            <View style={{ flex: 1 }} />
+            <Pressable testID="add-trial-btn" style={s.addTrialBtn} onPress={() => setShowTrialForm(true)}>
+              <Ionicons name="add" size={16} color={theme.colors.onBrand} />
+              <Text style={s.addTrialText}>DENEME EKLE</Text>
+            </Pressable>
+          </View>
+          <Text style={s.caption}>TYT ve AYT net gelişim grafiği</Text>
+          <View style={s.card}>
+            {trials.length === 0 ? (
+              <Text style={s.empty}>Henüz deneme kaydı yok. İlk denemeni ekle.</Text>
+            ) : (
+              <>
+                <TrialChart trials={trials} />
+                <View style={s.legendRow}>
+                  <View style={s.legendItem}><View style={[s.legendDot, { backgroundColor: theme.colors.brand }]} /><Text style={s.legendText}>TYT NET</Text></View>
+                  <View style={s.legendItem}><View style={[s.legendDot, { backgroundColor: '#8B5CF6' }]} /><Text style={s.legendText}>AYT NET</Text></View>
+                </View>
+                <View style={{ marginTop: 12 }}>
+                  {trials.slice().reverse().map(t => (
+                    <View key={t.id} testID={`trial-${t.id}`} style={s.trialRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={s.trialName} numberOfLines={1}>{t.name}</Text>
+                        <Text style={s.trialDate}>{t.date}</Text>
+                      </View>
+                      <View style={s.trialNets}>
+                        <Text style={s.trialNet}><Text style={{ color: theme.colors.brand, fontWeight: '900' }}>{t.tyt_net.toFixed(1)}</Text> TYT</Text>
+                        <Text style={s.trialNet}><Text style={{ color: '#8B5CF6', fontWeight: '900' }}>{t.ayt_net.toFixed(1)}</Text> AYT</Text>
+                      </View>
+                      <Pressable testID={`trial-del-${t.id}`} onPress={() => deleteTrial(t.id)} style={{ padding: 6 }}>
+                        <Ionicons name="trash-outline" size={16} color={theme.colors.danger} />
+                      </Pressable>
+                    </View>
+                  ))}
+                </View>
+              </>
+            )}
+          </View>
+        </View>
+
         {/* Course Breakdown */}
         {data.course_breakdown.length > 0 && (
           <View style={s.section}>
@@ -142,7 +201,151 @@ export default function AnalizScreen() {
           </View>
         )}
       </ScrollView>
+      <TrialFormModal
+        visible={showTrialForm}
+        onClose={() => setShowTrialForm(false)}
+        onCreated={async () => { setShowTrialForm(false); await load(); }}
+      />
     </SafeAreaView>
+  );
+}
+
+function TrialChart({ trials }: { trials: Trial[] }) {
+  const width = W - 64;
+  const height = 200;
+  const pad = { top: 20, right: 12, bottom: 30, left: 32 };
+  const chartW = width - pad.left - pad.right;
+  const chartH = height - pad.top - pad.bottom;
+  const sorted = trials.slice().sort((a, b) => a.date.localeCompare(b.date));
+  const maxVal = Math.max(120, ...sorted.map(t => Math.max(t.tyt_net, t.ayt_net)));
+  const minVal = 0;
+  const n = sorted.length;
+  const xFor = (i: number) => pad.left + (n === 1 ? chartW / 2 : (i / (n - 1)) * chartW);
+  const yFor = (v: number) => pad.top + chartH - ((v - minVal) / (maxVal - minVal)) * chartH;
+
+  const buildPath = (getVal: (t: Trial) => number) =>
+    sorted.map((t, i) => `${i === 0 ? 'M' : 'L'} ${xFor(i)} ${yFor(getVal(t))}`).join(' ');
+
+  const yTicks = 4;
+  return (
+    <View style={{ alignItems: 'center' }}>
+      <Svg width={width} height={height}>
+        {/* grid */}
+        {Array.from({ length: yTicks + 1 }).map((_, i) => {
+          const y = pad.top + (i / yTicks) * chartH;
+          const v = Math.round(maxVal - (i / yTicks) * (maxVal - minVal));
+          return (
+            <G key={i}>
+              <Line x1={pad.left} y1={y} x2={pad.left + chartW} y2={y} stroke={theme.colors.border} strokeWidth={1} />
+              <SvgText x={pad.left - 6} y={y + 3} fill={theme.colors.onSurfaceSecondary} fontSize={9} textAnchor="end">{v}</SvgText>
+            </G>
+          );
+        })}
+        {/* TYT line */}
+        {n > 0 && <Path d={buildPath(t => t.tyt_net)} stroke={theme.colors.brand} strokeWidth={2.5} fill="none" />}
+        {sorted.map((t, i) => <Circle key={`tyt-${i}`} cx={xFor(i)} cy={yFor(t.tyt_net)} r={4} fill={theme.colors.brand} />)}
+        {/* AYT line */}
+        {n > 0 && <Path d={buildPath(t => t.ayt_net)} stroke="#8B5CF6" strokeWidth={2.5} fill="none" />}
+        {sorted.map((t, i) => <Circle key={`ayt-${i}`} cx={xFor(i)} cy={yFor(t.ayt_net)} r={4} fill="#8B5CF6" />)}
+        {/* x labels (deneme sırası) */}
+        {sorted.map((_, i) => {
+          if (n > 6 && i % Math.ceil(n / 6) !== 0 && i !== n - 1) return null;
+          return <SvgText key={`x-${i}`} x={xFor(i)} y={height - 10} fill={theme.colors.onSurfaceSecondary} fontSize={9} textAnchor="middle">{i + 1}</SvgText>;
+        })}
+      </Svg>
+    </View>
+  );
+}
+
+function TrialFormModal({ visible, onClose, onCreated }: { visible: boolean; onClose: () => void; onCreated: () => void }) {
+  const today = new Date().toISOString().slice(0, 10);
+  const [name, setName] = useState('');
+  const [date, setDate] = useState(today);
+  const [tyt, setTyt] = useState('');
+  const [ayt, setAyt] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (visible) { setName(''); setDate(today); setTyt(''); setAyt(''); setErr(null); setSaving(false); }
+  }, [visible, today]);
+
+  const submit = async () => {
+    if (!name.trim()) { setErr('Deneme adı gerekli'); return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { setErr('Tarih formatı: YYYY-AA-GG'); return; }
+    const tytN = parseFloat(tyt.replace(',', '.'));
+    const aytN = parseFloat(ayt.replace(',', '.'));
+    if (isNaN(tytN) || isNaN(aytN)) { setErr('TYT ve AYT net değerleri sayısal olmalı'); return; }
+    setSaving(true); setErr(null);
+    try {
+      await api.createTrial({ name: name.trim(), date, tyt_net: tytN, ayt_net: aytN });
+      onCreated();
+    } catch (e: any) { setErr(e.message || 'Kayıt başarısız'); }
+    finally { setSaving(false); }
+  };
+
+  return (
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <View style={tf.overlay}>
+        <View style={tf.sheet}>
+          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+            <View style={tf.head}>
+              <Text style={tf.title}>DENEME NET EKLE</Text>
+              <Pressable testID="trial-close" onPress={onClose}>
+                <Ionicons name="close" size={24} color={theme.colors.onSurface} />
+              </Pressable>
+            </View>
+            <ScrollView contentContainerStyle={tf.body} keyboardShouldPersistTaps="handled">
+              <Text style={tf.lbl}>DENEME ADI</Text>
+              <TextInput
+                testID="trial-name"
+                style={tf.input}
+                value={name} onChangeText={setName}
+                placeholder="Örn. Hız Yayınları Deneme 3"
+                placeholderTextColor={theme.colors.muted}
+              />
+              <Text style={tf.lbl}>TARİH (YYYY-AA-GG)</Text>
+              <TextInput
+                testID="trial-date"
+                style={tf.input}
+                value={date} onChangeText={setDate}
+                placeholder="2026-02-15"
+                placeholderTextColor={theme.colors.muted}
+                autoCapitalize="none"
+              />
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={tf.lbl}>TYT NET</Text>
+                  <TextInput
+                    testID="trial-tyt"
+                    style={tf.input}
+                    value={tyt} onChangeText={setTyt}
+                    placeholder="0-120"
+                    placeholderTextColor={theme.colors.muted}
+                    keyboardType="decimal-pad"
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={tf.lbl}>AYT NET</Text>
+                  <TextInput
+                    testID="trial-ayt"
+                    style={tf.input}
+                    value={ayt} onChangeText={setAyt}
+                    placeholder="0-160"
+                    placeholderTextColor={theme.colors.muted}
+                    keyboardType="decimal-pad"
+                  />
+                </View>
+              </View>
+              {err && <Text style={tf.err}>{err}</Text>}
+              <Pressable testID="trial-submit" style={[tf.submit, saving && { opacity: 0.6 }]} onPress={submit} disabled={saving}>
+                {saving ? <ActivityIndicator color={theme.colors.onBrand} /> : <Text style={tf.submitText}>DENEME KAYDET</Text>}
+              </Pressable>
+            </ScrollView>
+          </KeyboardAvoidingView>
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -224,4 +427,28 @@ const s = StyleSheet.create({
   cbCount: { color: theme.colors.brand, fontSize: 12, fontWeight: '900' },
   barTrack: { height: 6, backgroundColor: theme.colors.surfaceTertiary, borderRadius: 3 },
   barFill: { height: '100%', backgroundColor: theme.colors.brand, borderRadius: 3 },
+  addTrialBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: theme.colors.brand, paddingHorizontal: 10, paddingVertical: 6, borderRadius: theme.radius.sm, marginBottom: 8 },
+  addTrialText: { color: theme.colors.onBrand, fontWeight: '900', fontSize: 10, letterSpacing: 1 },
+  legendRow: { flexDirection: 'row', justifyContent: 'center', gap: 20, marginTop: 8 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  legendDot: { width: 12, height: 3, borderRadius: 1 },
+  legendText: { color: theme.colors.onSurfaceSecondary, fontSize: 10, fontWeight: '700', letterSpacing: 1 },
+  trialRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: theme.colors.border, gap: 8 },
+  trialName: { color: theme.colors.onSurface, fontSize: 13, fontWeight: '700' },
+  trialDate: { color: theme.colors.onSurfaceSecondary, fontSize: 11, marginTop: 2 },
+  trialNets: { alignItems: 'flex-end', gap: 2 },
+  trialNet: { color: theme.colors.onSurfaceSecondary, fontSize: 11 },
+});
+
+const tf = StyleSheet.create({
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'flex-end' },
+  sheet: { backgroundColor: theme.colors.surface, borderTopLeftRadius: 16, borderTopRightRadius: 16, height: '75%', borderWidth: 1, borderColor: theme.colors.border },
+  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, borderBottomWidth: 1, borderBottomColor: theme.colors.border },
+  title: { color: theme.colors.onSurface, fontSize: 14, fontWeight: '900', letterSpacing: 1.5 },
+  body: { padding: 16, paddingBottom: 32 },
+  lbl: { color: theme.colors.onSurfaceSecondary, fontSize: 10, fontWeight: '700', letterSpacing: 1.5, marginTop: 14, marginBottom: 6 },
+  input: { backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, color: theme.colors.onSurface, padding: 12, fontSize: 14, borderRadius: theme.radius.sm },
+  err: { color: theme.colors.danger, marginTop: 12, fontSize: 12 },
+  submit: { backgroundColor: theme.colors.brand, padding: 14, alignItems: 'center', marginTop: 24, borderRadius: theme.radius.sm },
+  submitText: { color: theme.colors.onBrand, fontWeight: '900', letterSpacing: 1.5, fontSize: 13 },
 });

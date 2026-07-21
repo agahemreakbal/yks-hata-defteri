@@ -95,6 +95,26 @@ class QuestionOut(BaseModel):
     next_review_date: str
     review_count: int
     is_expired: bool
+    solution_note: Optional[str] = None
+    solution_image_base64: Optional[str] = None
+
+class SolveIn(BaseModel):
+    solution_note: Optional[str] = None
+    solution_image_base64: Optional[str] = None
+
+class TrialCreate(BaseModel):
+    name: str
+    date: str  # YYYY-MM-DD
+    tyt_net: float
+    ayt_net: float
+
+class TrialOut(BaseModel):
+    id: str
+    name: str
+    date: str
+    tyt_net: float
+    ayt_net: float
+    created_at: str
 
 class TaskItem(BaseModel):
     id: str  # deterministic id: course|topic
@@ -185,6 +205,8 @@ def _q_to_out(q: Dict[str, Any]) -> QuestionOut:
         reason=q['reason'], status=q['status'], created_at=q['created_at'],
         next_review_date=q['next_review_date'], review_count=q.get('review_count', 0),
         is_expired=is_expired,
+        solution_note=q.get('solution_note'),
+        solution_image_base64=q.get('solution_image_base64'),
     )
 
 @api_router.post('/questions', response_model=QuestionOut)
@@ -223,12 +245,17 @@ async def list_questions(user=Depends(get_current_user), status_filter: Optional
     return [_q_to_out(d) for d in docs]
 
 @api_router.post('/questions/{qid}/solve')
-async def solve_question(qid: str, user=Depends(get_current_user)):
+async def solve_question(qid: str, body: Optional[SolveIn] = None, user=Depends(get_current_user)):
     q = await db.questions.find_one({'id': qid, 'user_id': user['id']}, {'_id': 0})
     if not q:
         raise HTTPException(404, 'Soru bulunamadı')
-    await db.questions.update_one({'id': qid}, {'$set': {'status': 'solved'}})
-    q['status'] = 'solved'
+    update: Dict[str, Any] = {'status': 'solved'}
+    if body and body.solution_note is not None:
+        update['solution_note'] = body.solution_note.strip() or None
+    if body and body.solution_image_base64 is not None:
+        update['solution_image_base64'] = body.solution_image_base64 or None
+    await db.questions.update_one({'id': qid}, {'$set': update})
+    q.update(update)
     return _q_to_out(q)
 
 @api_router.post('/questions/{qid}/reschedule')
@@ -395,6 +422,39 @@ async def analytics_summary(user=Depends(get_current_user)):
         'predicted_score': predicted_score,
         'course_breakdown': course_breakdown,
     }
+
+# ---------- Trials (Deneme) ----------
+@api_router.post('/trials', response_model=TrialOut)
+async def create_trial(body: TrialCreate, user=Depends(get_current_user)):
+    if not body.name.strip():
+        raise HTTPException(400, 'Deneme adı gerekli')
+    try:
+        datetime.strptime(body.date, '%Y-%m-%d')
+    except Exception:
+        raise HTTPException(400, 'Tarih formatı geçersiz (YYYY-MM-DD)')
+    tid = str(uuid.uuid4())
+    doc = {
+        'id': tid, 'user_id': user['id'],
+        'name': body.name.strip(),
+        'date': body.date,
+        'tyt_net': float(body.tyt_net),
+        'ayt_net': float(body.ayt_net),
+        'created_at': datetime.now(timezone.utc).isoformat(),
+    }
+    await db.trials.insert_one(doc)
+    return TrialOut(**{k: doc[k] for k in ('id', 'name', 'date', 'tyt_net', 'ayt_net', 'created_at')})
+
+@api_router.get('/trials', response_model=List[TrialOut])
+async def list_trials(user=Depends(get_current_user)):
+    docs = await db.trials.find({'user_id': user['id']}, {'_id': 0}).sort('date', 1).to_list(500)
+    return [TrialOut(**{k: d[k] for k in ('id', 'name', 'date', 'tyt_net', 'ayt_net', 'created_at')}) for d in docs]
+
+@api_router.delete('/trials/{tid}')
+async def delete_trial(tid: str, user=Depends(get_current_user)):
+    res = await db.trials.delete_one({'id': tid, 'user_id': user['id']})
+    if res.deleted_count == 0:
+        raise HTTPException(404, 'Deneme bulunamadı')
+    return {'ok': True}
 
 # ---------- Health ----------
 @api_router.get('/')

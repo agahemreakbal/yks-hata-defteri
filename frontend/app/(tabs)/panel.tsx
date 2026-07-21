@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useMemo } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, ActivityIndicator, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -68,6 +68,9 @@ export default function PanelScreen() {
             <Ionicons name="log-out-outline" size={22} color={theme.colors.onSurfaceSecondary} />
           </Pressable>
         </View>
+
+        {/* YKS 2027 Countdown */}
+        <CountdownCard />
 
         {/* Streak Counter */}
         <View style={s.streakBox}>
@@ -169,6 +172,29 @@ export default function PanelScreen() {
   );
 }
 
+// YKS 2027 target date: June 19, 2027 (typical YKS Saturday session)
+const YKS_TARGET = new Date('2027-06-19T00:00:00');
+
+function CountdownCard() {
+  const days = useMemo(() => {
+    const now = new Date();
+    const diffMs = YKS_TARGET.getTime() - now.getTime();
+    return Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
+  }, []);
+  return (
+    <View testID="yks-countdown-card" style={s.countdown}>
+      <View style={s.countdownLeft}>
+        <Text style={s.countdownLbl}>YKS 2027&apos;YE KALAN SÜRE</Text>
+        <Text style={s.countdownSub}>19 Haziran 2027 · Cumartesi</Text>
+      </View>
+      <View style={s.countdownRight}>
+        <Text testID="yks-countdown-days" style={s.countdownNum}>{days}</Text>
+        <Text style={s.countdownUnit}>GÜN</Text>
+      </View>
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.colors.surface },
   scroll: { padding: theme.spacing.lg, paddingBottom: theme.spacing.xxxl },
@@ -177,6 +203,13 @@ const s = StyleSheet.create({
   hello: { color: theme.colors.onSurfaceSecondary, fontSize: 10, letterSpacing: 2, fontWeight: '700' },
   email: { color: theme.colors.onSurface, fontSize: 16, fontWeight: '700', marginTop: 2 },
   iconBtn: { padding: theme.spacing.sm },
+  countdown: { flexDirection: 'row', alignItems: 'center', backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.brand, borderLeftWidth: 4, padding: theme.spacing.lg, borderRadius: theme.radius.md, marginBottom: theme.spacing.lg },
+  countdownLeft: { flex: 1 },
+  countdownLbl: { color: theme.colors.brand, fontSize: 11, letterSpacing: 1.5, fontWeight: '800' },
+  countdownSub: { color: theme.colors.onSurfaceSecondary, fontSize: 11, marginTop: 4 },
+  countdownRight: { alignItems: 'flex-end' },
+  countdownNum: { color: theme.colors.onSurface, fontSize: 40, fontWeight: '900', lineHeight: 44 },
+  countdownUnit: { color: theme.colors.onSurfaceSecondary, fontSize: 10, letterSpacing: 1.5, fontWeight: '700', marginTop: -2 },
   streakBox: { backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, padding: theme.spacing.lg, borderRadius: theme.radius.md, flexDirection: 'row', alignItems: 'center', marginBottom: theme.spacing.xl },
   streakLeft: { flex: 1, borderRightWidth: 1, borderRightColor: theme.colors.border, paddingRight: theme.spacing.md },
   streakLabel: { color: theme.colors.onSurfaceSecondary, fontSize: 10, letterSpacing: 1.5, fontWeight: '700' },

@@ -6,7 +6,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { theme } from '@/src/lib/theme';
 import { api } from '@/src/lib/api';
 
-type Q = { id: string; image_base64: string; course: string; topic: string; reason: string; status: string; is_expired: boolean; created_at: string };
+type Q = { id: string; image_base64: string; course: string; topic: string; reason: string; status: string; is_expired: boolean; created_at: string; solution_note?: string | null; solution_image_base64?: string | null };
 
 const REASON_COLORS: Record<string, string> = {
   'Bilgi Eksikliği': '#F59E0B',
@@ -22,6 +22,7 @@ export default function HavuzScreen() {
   const [showAdd, setShowAdd] = useState(false);
   const [detail, setDetail] = useState<Q | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Q | null>(null);
+  const [solveTarget, setSolveTarget] = useState<Q | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [filter, setFilter] = useState<'all' | 'pending' | 'solved' | 'expired'>('all');
 
@@ -44,9 +45,10 @@ export default function HavuzScreen() {
     return true;
   });
 
-  const solveOne = async (id: string) => {
+  const solveOne = async (id: string, payload?: { solution_note?: string; solution_image_base64?: string }) => {
     try {
-      await api.solveQuestion(id);
+      await api.solveQuestion(id, payload);
+      setSolveTarget(null);
       setDetail(null);
       await load();
     } catch (e) { console.log(e); }
@@ -161,8 +163,14 @@ export default function HavuzScreen() {
       <DetailModal
         q={detail}
         onClose={() => setDetail(null)}
-        onSolve={() => detail && solveOne(detail.id)}
+        onSolve={() => detail && setSolveTarget(detail)}
         onDelete={() => detail && setConfirmDelete(detail)}
+      />
+
+      <SolveModal
+        q={solveTarget}
+        onClose={() => setSolveTarget(null)}
+        onSubmit={(note, img) => solveTarget && solveOne(solveTarget.id, { solution_note: note, solution_image_base64: img })}
       />
 
       <ConfirmDeleteSheet
@@ -412,6 +420,24 @@ function DetailModal({ q, onClose, onSolve, onDelete }: { q: Q | null; onClose: 
                 {q.status === 'solved' ? 'Çözüldü' : (q.is_expired ? 'Süresi Geçti' : 'Bekliyor')}
               </Text>
             </View>
+            {q.status === 'solved' && (q.solution_note || q.solution_image_base64) && (
+              <View style={m.solBlock}>
+                <View style={m.solHead}>
+                  <Ionicons name="bulb-outline" size={16} color={theme.colors.success} />
+                  <Text style={m.solHeadText}>ÇÖZÜM NOTU</Text>
+                </View>
+                {q.solution_note ? (
+                  <Text testID="detail-solution-note" style={m.solNote}>{q.solution_note}</Text>
+                ) : null}
+                {q.solution_image_base64 ? (
+                  <Image
+                    testID="detail-solution-image"
+                    source={{ uri: `data:image/jpeg;base64,${q.solution_image_base64}` }}
+                    style={m.solImg}
+                  />
+                ) : null}
+              </View>
+            )}
             <View style={{ flexDirection: 'row', gap: 8, marginTop: 16 }}>
               {q.status === 'pending' && (
                 <Pressable testID="detail-solve" style={m.submit} onPress={onSolve}>
@@ -428,6 +454,110 @@ function DetailModal({ q, onClose, onSolve, onDelete }: { q: Q | null; onClose: 
     </Modal>
   );
 }
+
+// ---------------- Solve Modal (note + optional solution image) ----------------
+function SolveModal({ q, onClose, onSubmit }: { q: Q | null; onClose: () => void; onSubmit: (note: string, img: string) => void }) {
+  const [note, setNote] = useState('');
+  const [img, setImg] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (q) { setNote(''); setImg(null); setSaving(false); setErr(null); }
+  }, [q]);
+
+  if (!q) return null;
+
+  const pick = async (src: 'camera' | 'library') => {
+    let res;
+    if (src === 'camera') {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) { setErr('Kamera izni gerekli'); return; }
+      res = await ImagePicker.launchCameraAsync({ base64: true, quality: 0.5 });
+    } else {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) { setErr('Galeri izni gerekli'); return; }
+      res = await ImagePicker.launchImageLibraryAsync({ base64: true, quality: 0.5, mediaTypes: ImagePicker.MediaTypeOptions.Images });
+    }
+    if (!res.canceled && res.assets?.[0]?.base64) setImg(res.assets[0].base64);
+  };
+
+  const submit = async () => {
+    setSaving(true);
+    onSubmit(note.trim(), img || '');
+  };
+
+  return (
+    <Modal visible={!!q} animationType="slide" transparent onRequestClose={onClose}>
+      <View style={m.overlay}>
+        <View style={m.sheet}>
+          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+            <View style={m.head}>
+              <Text style={m.title}>ÇÖZÜM NOTU EKLE</Text>
+              <Pressable testID="solve-modal-close" onPress={onClose}>
+                <Ionicons name="close" size={24} color={theme.colors.onSurface} />
+              </Pressable>
+            </View>
+            <ScrollView contentContainerStyle={m.body} keyboardShouldPersistTaps="handled">
+              <Text style={m.lbl}>SORU</Text>
+              <View style={sv.qBox}>
+                <Text style={sv.qCourse}>{q.course}</Text>
+                <Text style={sv.qTopic}>{q.topic}</Text>
+              </View>
+
+              <Text style={m.lbl}>ÇÖZÜM NOTU (OPSİYONEL)</Text>
+              <TextInput
+                testID="solve-note-input"
+                style={sv.noteInput}
+                value={note}
+                onChangeText={setNote}
+                placeholder="Hatırlatıcı metin, çözüm ipucu…"
+                placeholderTextColor={theme.colors.muted}
+                multiline
+                numberOfLines={4}
+                textAlignVertical="top"
+              />
+
+              <Text style={m.lbl}>ÇÖZÜM FOTOĞRAFI (OPSİYONEL)</Text>
+              {img ? (
+                <View>
+                  <Image source={{ uri: `data:image/jpeg;base64,${img}` }} style={m.preview} />
+                  <Pressable testID="solve-clear-image" onPress={() => setImg(null)} style={m.clearBtn}>
+                    <Ionicons name="trash-outline" size={16} color={theme.colors.danger} />
+                    <Text style={{ color: theme.colors.danger, fontSize: 12, fontWeight: '700' }}>KALDIR</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <Pressable testID="solve-pick-camera" style={m.imgBtn} onPress={() => pick('camera')}>
+                    <Ionicons name="camera" size={22} color={theme.colors.brand} />
+                    <Text style={m.imgBtnText}>KAMERA</Text>
+                  </Pressable>
+                  <Pressable testID="solve-pick-gallery" style={m.imgBtn} onPress={() => pick('library')}>
+                    <Ionicons name="images" size={22} color={theme.colors.brand} />
+                    <Text style={m.imgBtnText}>GALERİ</Text>
+                  </Pressable>
+                </View>
+              )}
+
+              {err && <Text style={m.err}>{err}</Text>}
+
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 20 }}>
+                <Pressable testID="solve-skip" style={[sv.skipBtn, saving && { opacity: 0.5 }]} onPress={submit} disabled={saving}>
+                  <Text style={sv.skipText}>NOT EKLEMEDEN KAYDET</Text>
+                </Pressable>
+              </View>
+              <Pressable testID="solve-submit" style={[m.submit, saving && { opacity: 0.6 }]} onPress={submit} disabled={saving}>
+                {saving ? <ActivityIndicator color={theme.colors.onBrand} /> : <Text style={m.submitText}>ÇÖZÜLDÜ OLARAK KAYDET</Text>}
+              </Pressable>
+            </ScrollView>
+          </KeyboardAvoidingView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.colors.surface },
@@ -479,6 +609,20 @@ const m = StyleSheet.create({
   metaBlock: { marginTop: 16, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, padding: 12, borderRadius: theme.radius.md },
   metaLbl: { color: theme.colors.onSurfaceSecondary, fontSize: 10, fontWeight: '700', letterSpacing: 1.5, marginTop: 8 },
   metaVal: { color: theme.colors.onSurface, fontSize: 14, fontWeight: '700', marginTop: 2 },
+  solBlock: { marginTop: 16, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.success, borderLeftWidth: 4, padding: 12, borderRadius: theme.radius.md },
+  solHead: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 },
+  solHeadText: { color: theme.colors.success, fontSize: 11, fontWeight: '800', letterSpacing: 1.5 },
+  solNote: { color: theme.colors.onSurface, fontSize: 13, lineHeight: 20, marginBottom: 8 },
+  solImg: { width: '100%', height: 180, borderRadius: theme.radius.sm, backgroundColor: theme.colors.surfaceTertiary, marginTop: 4 },
+});
+
+const sv = StyleSheet.create({
+  qBox: { backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, padding: 12, borderRadius: theme.radius.md },
+  qCourse: { color: theme.colors.brand, fontSize: 13, fontWeight: '800' },
+  qTopic: { color: theme.colors.onSurfaceSecondary, fontSize: 12, marginTop: 2 },
+  noteInput: { backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, color: theme.colors.onSurface, padding: 12, fontSize: 14, borderRadius: theme.radius.sm, minHeight: 90 },
+  skipBtn: { flex: 1, backgroundColor: 'transparent', borderWidth: 1, borderColor: theme.colors.border, paddingVertical: 10, alignItems: 'center', borderRadius: theme.radius.sm },
+  skipText: { color: theme.colors.onSurfaceSecondary, fontWeight: '700', letterSpacing: 1, fontSize: 11 },
 });
 
 

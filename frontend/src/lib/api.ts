@@ -55,7 +55,11 @@ export const api = {
     request<any[]>(`/questions${statusFilter ? `?status_filter=${statusFilter}` : ''}`),
   createQuestion: (body: { image_base64: string; course: string; topic: string; reason: string }) =>
     request<any>('/questions', { method: 'POST', body: JSON.stringify(body) }),
-  solveQuestion: (qid: string) => request<any>(`/questions/${qid}/solve`, { method: 'POST' }),
+  solveQuestion: (qid: string, body?: { solution_note?: string; solution_image_base64?: string }) =>
+    request<any>(`/questions/${qid}/solve`, {
+      method: 'POST',
+      body: JSON.stringify(body || {}),
+    }),
   rescheduleQuestion: (qid: string) => request<any>(`/questions/${qid}/reschedule`, { method: 'POST' }),
   deleteQuestion: (qid: string) => request<any>(`/questions/${qid}`, { method: 'DELETE' }),
   getTodayTasks: () => request<any[]>('/tasks/today'),
@@ -63,4 +67,8 @@ export const api = {
     request<any>(`/tasks/${encodeURIComponent(taskId)}/action?action=${action}`, { method: 'POST' }),
   criticalQuestions: () => request<any[]>('/critical-questions'),
   analyticsSummary: () => request<any>('/analytics/summary'),
+  listTrials: () => request<any[]>('/trials'),
+  createTrial: (body: { name: string; date: string; tyt_net: number; ayt_net: number }) =>
+    request<any>('/trials', { method: 'POST', body: JSON.stringify(body) }),
+  deleteTrial: (tid: string) => request<any>(`/trials/${tid}`, { method: 'DELETE' }),
 };
