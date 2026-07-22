@@ -16,6 +16,16 @@ from passlib.context import CryptContext
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
+# Optional LLM (only used for AI Tutor)
+EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY')
+try:
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    _LLM_AVAILABLE = bool(EMERGENT_LLM_KEY)
+except Exception:
+    LlmChat = None  # type: ignore
+    UserMessage = None  # type: ignore
+    _LLM_AVAILABLE = False
+
 # MongoDB
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
@@ -173,6 +183,8 @@ class TrialCreate(BaseModel):
     date: str  # YYYY-MM-DD
     tyt_net: float
     ayt_net: float
+    kind: Optional[str] = 'Genel'  # 'Genel' | 'Branş'
+    subject: Optional[str] = None  # only for Branş, e.g. 'TYT Matematik'
 
 class TrialOut(BaseModel):
     id: str
@@ -180,6 +192,8 @@ class TrialOut(BaseModel):
     date: str
     tyt_net: float
     ayt_net: float
+    kind: str = 'Genel'
+    subject: Optional[str] = None
     created_at: str
 
 class TaskItem(BaseModel):
@@ -555,6 +569,14 @@ async def create_trial(body: TrialCreate, user=Depends(get_current_user)):
         datetime.strptime(body.date, '%Y-%m-%d')
     except Exception:
         raise HTTPException(400, 'Tarih formatı geçersiz (YYYY-MM-DD)')
+    kind = (body.kind or 'Genel').strip()
+    if kind not in ('Genel', 'Branş'):
+        raise HTTPException(400, 'Geçersiz deneme tipi')
+    subject = None
+    if kind == 'Branş':
+        if not body.subject or body.subject not in YKS_COURSES:
+            raise HTTPException(400, 'Branş denemesi için geçerli ders gerekli')
+        subject = body.subject
     tid = str(uuid.uuid4())
     doc = {
         'id': tid, 'user_id': user['id'],
@@ -562,15 +584,22 @@ async def create_trial(body: TrialCreate, user=Depends(get_current_user)):
         'date': body.date,
         'tyt_net': float(body.tyt_net),
         'ayt_net': float(body.ayt_net),
+        'kind': kind,
+        'subject': subject,
         'created_at': datetime.now(timezone.utc).isoformat(),
     }
     await db.trials.insert_one(doc)
-    return TrialOut(**{k: doc[k] for k in ('id', 'name', 'date', 'tyt_net', 'ayt_net', 'created_at')})
+    return TrialOut(**{k: doc[k] for k in ('id', 'name', 'date', 'tyt_net', 'ayt_net', 'kind', 'subject', 'created_at')})
 
 @api_router.get('/trials', response_model=List[TrialOut])
 async def list_trials(user=Depends(get_current_user)):
     docs = await db.trials.find({'user_id': user['id']}, {'_id': 0}).sort('date', 1).to_list(500)
-    return [TrialOut(**{k: d[k] for k in ('id', 'name', 'date', 'tyt_net', 'ayt_net', 'created_at')}) for d in docs]
+    return [TrialOut(
+        id=d['id'], name=d['name'], date=d['date'],
+        tyt_net=d.get('tyt_net', 0.0), ayt_net=d.get('ayt_net', 0.0),
+        kind=d.get('kind', 'Genel'), subject=d.get('subject'),
+        created_at=d.get('created_at', datetime.now(timezone.utc).isoformat()),
+    ) for d in docs]
 
 @api_router.delete('/trials/{tid}')
 async def delete_trial(tid: str, user=Depends(get_current_user)):
@@ -578,6 +607,149 @@ async def delete_trial(tid: str, user=Depends(get_current_user)):
     if res.deleted_count == 0:
         raise HTTPException(404, 'Deneme bulunamadı')
     return {'ok': True}
+
+# ---------- Daily Missions (AI-lite: top 3 curated targets) ----------
+@api_router.get('/missions/today')
+async def daily_missions(user=Depends(get_current_user)):
+    """Return up to 3 smart daily missions. Reuses today's task_log so
+    actions still work via the existing /tasks/{id}/action endpoint."""
+    tasks = await _get_or_create_today_tasks(user['id'])
+    if not tasks:
+        return {'missions': [], 'message': 'Görev oluşturmak için yeni sorular yükleyin.'}
+    # Filter out already-actioned tasks and pick top 3 by (critical, high-priority, count)
+    open_tasks = [t for t in tasks if t.get('status') == 'pending']
+    prio_rank = {'Yüksek Öncelik': 0, 'Orta Öncelik': 1, 'Düşük Öncelik': 2}
+    ranked = sorted(open_tasks,
+                    key=lambda t: (not t.get('is_critical'), prio_rank.get(t.get('priority', 'Orta Öncelik'), 1), -t.get('question_count', 0)))
+    missions = ranked[:3]
+    return {'missions': missions, 'message': None}
+
+# ---------- Weekly Mini-Quiz ----------
+@api_router.get('/weekly-quiz')
+async def weekly_quiz(user=Depends(get_current_user)):
+    """Pick up to 10 unsolved or expired questions for a quick re-attempt quiz.
+    Preference order: expired first, then oldest pending."""
+    docs = await db.questions.find(
+        {'user_id': user['id'], 'status': 'pending'}, {'_id': 0}
+    ).to_list(1000)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for d in docs:
+        d['_expired'] = d.get('next_review_date', '') < now_iso
+    docs.sort(key=lambda x: (not x['_expired'], x.get('created_at', '')))
+    picked = docs[:10]
+    return {'quiz': [_q_to_out(d).model_dump() for d in picked], 'total_pending': len(docs)}
+
+# ---------- Chronic Risk Analysis ----------
+@api_router.get('/analytics/chronic-risks')
+async def chronic_risks(user=Depends(get_current_user)):
+    all_q = await db.questions.find({'user_id': user['id']}, {'_id': 0}).to_list(5000)
+    counts: Dict[str, Dict[str, Any]] = {}
+    for q in all_q:
+        key = f"{q['course']}|{q['topic']}"
+        if key not in counts:
+            counts[key] = {'course': q['course'], 'topic': q['topic'],
+                           'total': 0, 'pending': 0, 'priority': topic_priority(q['course'], q['topic'])}
+        counts[key]['total'] += 1
+        if q['status'] == 'pending':
+            counts[key]['pending'] += 1
+    items = []
+    for v in counts.values():
+        if v['total'] >= 3:
+            tag = 'Kronik Risk'
+            advice = 'Bu konuyu sıfırdan çalışmalısın.'
+        elif v['total'] == 1:
+            tag = 'Tekrar Gerekli'
+            advice = 'Bir kez daha çözerek pekiştir.'
+        else:
+            tag = 'Tekrar Gerekli'
+            advice = 'Aynı konuda 2 hata — tekrar çalış.'
+        items.append({**v, 'tag': tag, 'advice': advice})
+    # Sort: chronic first, then pending count desc, then total desc
+    items.sort(key=lambda x: (x['tag'] != 'Kronik Risk', -x['pending'], -x['total']))
+    return {'items': items[:30]}
+
+# ---------- AI Tutor for a specific question ----------
+class TutorReveal(BaseModel):
+    reveal_solution: bool = False
+
+@api_router.post('/ai-tutor/{qid}')
+async def ai_tutor(qid: str, body: Optional[TutorReveal] = None, user=Depends(get_current_user)):
+    q = await db.questions.find_one({'id': qid, 'user_id': user['id']}, {'_id': 0})
+    if not q:
+        raise HTTPException(404, 'Soru bulunamadı')
+    if not _LLM_AVAILABLE:
+        raise HTTPException(503, 'AI servisi yapılandırılmamış. Lütfen daha sonra tekrar deneyin.')
+
+    reveal = bool(body and body.reveal_solution)
+    priority = topic_priority(q['course'], q['topic'])
+    difficulty = q.get('difficulty') or 'Belirtilmemiş'
+    reason = q['reason']
+
+    system_msg = (
+        "Sen deneyimli bir Türk YKS koçu ve konu uzmanısın. Sadece Türkçe yanıt ver. "
+        "Uydurma ÖSYM yılları veya sahte tarihi bilgi verme; emin değilsen açıkça belirt. "
+        "Yanıtı ASLA markdown başlığı olmadan, kısa ve öz tut."
+    )
+
+    if reveal:
+        prompt = (
+            f"Öğrenci şu soruda hata yapmış:\n"
+            f"Ders: {q['course']}\nKonu: {q['topic']}\nHata sebebi: {reason}\nZorluk: {difficulty}\n\n"
+            f"Görevin: Konunun temel çözüm adımlarını Türkçe olarak 4-6 numaralı adımda tam olarak açıkla. "
+            f"Konuya özgü uyarıları da ekle. Uydurma bilgi verme; yalnızca genel konu bilgisiyle konuş."
+        )
+    else:
+        prompt = (
+            f"Öğrenci şu soruda hata yapmış:\n"
+            f"Ders: {q['course']}\nKonu: {q['topic']}\nHata sebebi: {reason}\nZorluk: {difficulty}\n"
+            f"ÖSYM Konu Önceliği: {priority}\n\n"
+            f"Aşağıdaki YAPI ile yalnızca geçerli JSON döndür (başka metin yazma):\n"
+            "{\n"
+            '  "exam_similarity_stars": <1-5 arası tam sayı — YKS soru tipine benzerlik>,\n'
+            '  "confidence": "Yüksek" | "Orta" | "Düşük",\n'
+            '  "concept_importance": "Konunun ÖSYM açısından önemi — 1-2 cümle, uydurma yıl/istatistik yok",\n'
+            '  "typical_trap": "Bu konuda ÖSYM\'nin sık kurduğu tuzak — 1 cümle",\n'
+            '  "strategic_hint": "Çözüme başlarken atılacak stratejik ilk adım — 1 cümle",\n'
+            '  "socratic_steps": ["Kendine sormalık soru 1", "Soru 2", "Soru 3"]\n'
+            "}"
+        )
+
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"tutor-{qid}",
+            system_message=system_msg,
+        ).with_model("openai", "gpt-4o-mini")
+        resp = await chat.send_message(UserMessage(text=prompt))
+        text = str(resp).strip()
+    except Exception as e:
+        logger.exception('AI tutor call failed')
+        raise HTTPException(502, f'AI çağrısı başarısız: {str(e)[:120]}')
+
+    if reveal:
+        return {'mode': 'solution', 'text': text}
+
+    # Try to parse JSON payload; if not JSON, return raw text.
+    import json as _json
+    parsed = None
+    try:
+        # find first '{' and last '}' to extract JSON
+        i, j = text.find('{'), text.rfind('}')
+        if i != -1 and j != -1:
+            parsed = _json.loads(text[i:j + 1])
+    except Exception:
+        parsed = None
+
+    if not parsed:
+        return {'mode': 'analysis', 'raw': text, 'parsed': None}
+
+    # Clamp stars
+    try:
+        parsed['exam_similarity_stars'] = max(1, min(5, int(parsed.get('exam_similarity_stars', 3))))
+    except Exception:
+        parsed['exam_similarity_stars'] = 3
+
+    return {'mode': 'analysis', 'parsed': parsed, 'raw': text}
 
 # ---------- Health ----------
 @api_router.get('/')

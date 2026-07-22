@@ -39,15 +39,21 @@ const W = Dimensions.get('window').width;
 export default function AnalizScreen() {
   const [data, setData] = useState<Summary | null>(null);
   const [trials, setTrials] = useState<Trial[]>([]);
+  const [risks, setRisks] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [showTrialForm, setShowTrialForm] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [s, t] = await Promise.all([api.analyticsSummary(), api.listTrials()]);
+      const [s, t, r] = await Promise.all([
+        api.analyticsSummary(),
+        api.listTrials(),
+        api.chronicRisks(),
+      ]);
       setData(s);
       setTrials(t);
+      setRisks(r.items || []);
     } catch (e) { console.log(e); }
   }, []);
 
@@ -183,6 +189,32 @@ export default function AnalizScreen() {
           </View>
         )}
 
+        {/* Chronic Risks / Dynamic Error Tags */}
+        {risks.length > 0 && (
+          <View style={s.section}>
+            <View style={s.sectionHeader}>
+              <Ionicons name="warning" size={16} color={theme.colors.danger} />
+              <Text style={s.sectionTitle}>KRONİK RİSK & TEKRAR ETİKETLERİ</Text>
+            </View>
+            <Text style={s.caption}>Hata sayısına göre otomatik etiketleme.</Text>
+            {risks.slice(0, 12).map((r, i) => (
+              <View key={`${r.course}-${r.topic}`} testID={`risk-${i}`} style={[s.riskRow, r.tag === 'Kronik Risk' && s.riskChronic]}>
+                <Text style={{ fontSize: 16 }}>{r.tag === 'Kronik Risk' ? '🔴' : '🟡'}</Text>
+                <View style={{ flex: 1 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <Text style={s.riskTopic}>{r.topic}</Text>
+                    <View style={[s.riskTag, { backgroundColor: r.tag === 'Kronik Risk' ? theme.colors.danger : theme.colors.brand }]}>
+                      <Text style={s.riskTagText}>{r.tag.toUpperCase()}</Text>
+                    </View>
+                  </View>
+                  <Text style={s.riskCourse}>{r.course} · {r.total} hata · {r.pending} bekleyen</Text>
+                  <Text style={s.riskAdvice}>{r.advice}</Text>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
+
         {/* Topic Alarms */}
         <View style={s.section}>
           <View style={s.sectionHeader}><View style={s.dotRed} /><Text style={s.sectionTitle}>KONU ALARM SİSTEMİ</Text></View>
@@ -231,8 +263,13 @@ export default function AnalizScreen() {
                   {trials.slice().reverse().map(t => (
                     <View key={t.id} testID={`trial-${t.id}`} style={s.trialRow}>
                       <View style={{ flex: 1 }}>
-                        <Text style={s.trialName} numberOfLines={1}>{t.name}</Text>
-                        <Text style={s.trialDate}>{t.date}</Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <Text style={s.trialName} numberOfLines={1}>{t.name}</Text>
+                          <View style={[s.trialKindTag, { backgroundColor: t.kind === 'Branş' ? '#8B5CF6' : theme.colors.brand }]}>
+                            <Text style={s.trialKindText}>{(t.kind || 'Genel').toUpperCase()}</Text>
+                          </View>
+                        </View>
+                        <Text style={s.trialDate}>{t.date}{t.subject ? ` · ${t.subject}` : ''}</Text>
                       </View>
                       <View style={s.trialNets}>
                         <Text style={s.trialNet}><Text style={{ color: theme.colors.brand, fontWeight: '900' }}>{t.tyt_net.toFixed(1)}</Text> TYT</Text>
@@ -334,11 +371,24 @@ function TrialFormModal({ visible, onClose, onCreated }: { visible: boolean; onC
   const [date, setDate] = useState(today);
   const [tyt, setTyt] = useState('');
   const [ayt, setAyt] = useState('');
+  const [kind, setKind] = useState<'Genel' | 'Branş'>('Genel');
+  const [subject, setSubject] = useState('');
+  const [courses, setCourses] = useState<string[]>([]);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
-    if (visible) { setName(''); setDate(today); setTyt(''); setAyt(''); setErr(null); setSaving(false); }
+    if (visible) {
+      setName(''); setDate(today); setTyt(''); setAyt(''); setErr(null); setSaving(false);
+      setKind('Genel'); setSubject(''); setPickerOpen(false);
+      (async () => {
+        try {
+          const c = await api.constants();
+          setCourses(Object.keys(c.courses || {}));
+        } catch { /* noop */ }
+      })();
+    }
   }, [visible, today]);
 
   const submit = async () => {
@@ -347,9 +397,13 @@ function TrialFormModal({ visible, onClose, onCreated }: { visible: boolean; onC
     const tytN = parseFloat(tyt.replace(',', '.'));
     const aytN = parseFloat(ayt.replace(',', '.'));
     if (isNaN(tytN) || isNaN(aytN)) { setErr('TYT ve AYT net değerleri sayısal olmalı'); return; }
+    if (kind === 'Branş' && !subject) { setErr('Branş denemesi için ders seçin'); return; }
     setSaving(true); setErr(null);
     try {
-      await api.createTrial({ name: name.trim(), date, tyt_net: tytN, ayt_net: aytN });
+      await api.createTrial({
+        name: name.trim(), date, tyt_net: tytN, ayt_net: aytN,
+        kind, subject: kind === 'Branş' ? subject : undefined,
+      });
       onCreated();
     } catch (e: any) { setErr(e.message || 'Kayıt başarısız'); }
     finally { setSaving(false); }
@@ -362,11 +416,37 @@ function TrialFormModal({ visible, onClose, onCreated }: { visible: boolean; onC
           <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
             <View style={tf.head}>
               <Text style={tf.title}>DENEME NET EKLE</Text>
-              <Pressable testID="trial-close" onPress={onClose}>
-                <Ionicons name="close" size={24} color={theme.colors.onSurface} />
+              <Pressable testID="trial-close" onPress={() => pickerOpen ? setPickerOpen(false) : onClose()}>
+                <Ionicons name={pickerOpen ? 'arrow-back' : 'close'} size={24} color={theme.colors.onSurface} />
               </Pressable>
             </View>
+
+            {!pickerOpen ? (
             <ScrollView contentContainerStyle={tf.body} keyboardShouldPersistTaps="handled">
+              <Text style={tf.lbl}>DENEME TİPİ</Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {(['Genel', 'Branş'] as const).map(k => (
+                  <Pressable
+                    key={k}
+                    testID={`trial-kind-${k}`}
+                    onPress={() => { setKind(k); if (k === 'Genel') setSubject(''); }}
+                    style={[tf.kindBtn, kind === k && tf.kindBtnActive]}
+                  >
+                    <Text style={[tf.kindText, kind === k && tf.kindTextActive]}>{k === 'Branş' ? 'BRANŞ' : 'GENEL'}</Text>
+                  </Pressable>
+                ))}
+              </View>
+
+              {kind === 'Branş' && (
+                <>
+                  <Text style={tf.lbl}>BRANŞ / DERS</Text>
+                  <Pressable testID="trial-subject" style={tf.dropdown} onPress={() => setPickerOpen(true)}>
+                    <Text style={[tf.ddText, !subject && { color: theme.colors.muted }]}>{subject || 'Ders seçin'}</Text>
+                    <Ionicons name="chevron-forward" size={18} color={theme.colors.onSurfaceSecondary} />
+                  </Pressable>
+                </>
+              )}
+
               <Text style={tf.lbl}>DENEME ADI</Text>
               <TextInput
                 testID="trial-name"
@@ -413,6 +493,21 @@ function TrialFormModal({ visible, onClose, onCreated }: { visible: boolean; onC
                 {saving ? <ActivityIndicator color={theme.colors.onBrand} /> : <Text style={tf.submitText}>DENEME KAYDET</Text>}
               </Pressable>
             </ScrollView>
+            ) : (
+              <ScrollView>
+                {courses.map(c => (
+                  <Pressable
+                    key={c}
+                    testID={`trial-subject-opt-${c}`}
+                    style={tf.optRow}
+                    onPress={() => { setSubject(c); setPickerOpen(false); }}
+                  >
+                    <Text style={tf.optText}>{c}</Text>
+                    {subject === c && <Ionicons name="checkmark" size={20} color={theme.colors.brand} />}
+                  </Pressable>
+                ))}
+              </ScrollView>
+            )}
           </KeyboardAvoidingView>
         </View>
       </View>
@@ -511,6 +606,13 @@ const s = StyleSheet.create({
   pubRow: { paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: theme.colors.border },
   pubName: { color: theme.colors.onSurface, fontSize: 13, fontWeight: '700' },
   pubCount: { color: '#8B5CF6', fontSize: 12, fontWeight: '900' },
+  riskRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, padding: 12, marginBottom: 8, borderRadius: theme.radius.md },
+  riskChronic: { borderColor: theme.colors.danger, borderLeftWidth: 4 },
+  riskTopic: { color: theme.colors.onSurface, fontSize: 14, fontWeight: '900' },
+  riskCourse: { color: theme.colors.onSurfaceSecondary, fontSize: 11, marginTop: 2 },
+  riskAdvice: { color: theme.colors.brand, fontSize: 12, marginTop: 4, fontStyle: 'italic' },
+  riskTag: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 2 },
+  riskTagText: { color: '#fff', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
   addTrialBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: theme.colors.brand, paddingHorizontal: 10, paddingVertical: 6, borderRadius: theme.radius.sm, marginBottom: 8 },
   addTrialText: { color: theme.colors.onBrand, fontWeight: '900', fontSize: 10, letterSpacing: 1 },
   legendRow: { flexDirection: 'row', justifyContent: 'center', gap: 20, marginTop: 8 },
@@ -522,6 +624,8 @@ const s = StyleSheet.create({
   trialDate: { color: theme.colors.onSurfaceSecondary, fontSize: 11, marginTop: 2 },
   trialNets: { alignItems: 'flex-end', gap: 2 },
   trialNet: { color: theme.colors.onSurfaceSecondary, fontSize: 11 },
+  trialKindTag: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 2 },
+  trialKindText: { color: '#fff', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
 });
 
 const tf = StyleSheet.create({
@@ -535,4 +639,12 @@ const tf = StyleSheet.create({
   err: { color: theme.colors.danger, marginTop: 12, fontSize: 12 },
   submit: { backgroundColor: theme.colors.brand, padding: 14, alignItems: 'center', marginTop: 24, borderRadius: theme.radius.sm },
   submitText: { color: theme.colors.onBrand, fontWeight: '900', letterSpacing: 1.5, fontSize: 13 },
+  kindBtn: { flex: 1, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, paddingVertical: 12, alignItems: 'center', borderRadius: theme.radius.sm },
+  kindBtnActive: { backgroundColor: theme.colors.brand, borderColor: theme.colors.brand },
+  kindText: { color: theme.colors.onSurfaceSecondary, fontWeight: '800', letterSpacing: 1.2, fontSize: 12 },
+  kindTextActive: { color: theme.colors.onBrand },
+  dropdown: { flexDirection: 'row', alignItems: 'center', backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, padding: 14, borderRadius: theme.radius.sm },
+  ddText: { flex: 1, color: theme.colors.onSurface, fontSize: 14 },
+  optRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, borderBottomWidth: 1, borderBottomColor: theme.colors.border },
+  optText: { color: theme.colors.onSurface, fontSize: 14 },
 });

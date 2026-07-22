@@ -548,6 +548,8 @@ function DetailModal({ q, onClose, onSolve, onDelete }: { q: Q | null; onClose: 
                 ) : null}
               </View>
             )}
+
+            <AiTutorCard qid={q.id} />
             <View style={{ flexDirection: 'row', gap: 8, marginTop: 16 }}>
               {q.status === 'pending' && (
                 <Pressable testID="detail-solve" style={m.submit} onPress={onSolve}>
@@ -564,6 +566,150 @@ function DetailModal({ q, onClose, onSolve, onDelete }: { q: Q | null; onClose: 
     </Modal>
   );
 }
+
+
+// ---------------- AI Tutor Card ----------------
+function AiTutorCard({ qid }: { qid: string }) {
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [analysis, setAnalysis] = useState<any | null>(null);
+  const [rawText, setRawText] = useState<string | null>(null);
+  const [solutionText, setSolutionText] = useState<string | null>(null);
+  const [solLoading, setSolLoading] = useState(false);
+  const [solError, setSolError] = useState<string | null>(null);
+
+  const runAnalysis = async () => {
+    setLoading(true); setError(null);
+    try {
+      const r = await api.aiTutor(qid, false);
+      if (r.parsed) setAnalysis(r.parsed);
+      else setRawText(r.raw || 'Yanıt alınamadı.');
+    } catch (e: any) {
+      setError(e.message || 'AI çağrısı başarısız.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const revealSolution = async () => {
+    setSolLoading(true); setSolError(null);
+    try {
+      const r = await api.aiTutor(qid, true);
+      setSolutionText(r.text || 'Yanıt alınamadı.');
+    } catch (e: any) {
+      setSolError(e.message || 'Çözüm alınamadı.');
+    } finally {
+      setSolLoading(false);
+    }
+  };
+
+  const stars = (n: number) => '★'.repeat(Math.max(0, Math.min(5, n))) + '☆'.repeat(5 - Math.max(0, Math.min(5, n)));
+
+  return (
+    <View style={ai.card}>
+      <View style={ai.header}>
+        <View style={ai.headerLeft}>
+          <Ionicons name="sparkles" size={16} color="#8B5CF6" />
+          <Text style={ai.headerText}>AI TAKTİK & ÖSYM ANALİZİ</Text>
+        </View>
+        <View style={ai.aiPill}><Text style={ai.aiPillText}>AI</Text></View>
+      </View>
+
+      {!analysis && !rawText && !error && (
+        <Pressable testID="ai-tutor-run" style={ai.runBtn} onPress={runAnalysis} disabled={loading}>
+          {loading ? <ActivityIndicator color="#fff" /> : (
+            <>
+              <Ionicons name="flash" size={16} color="#fff" />
+              <Text style={ai.runBtnText}>ANALİZİ BAŞLAT</Text>
+            </>
+          )}
+        </Pressable>
+      )}
+
+      {error && (
+        <View style={ai.errorBox}>
+          <Text style={ai.errorText}>{error}</Text>
+          <Pressable testID="ai-tutor-retry" style={ai.retryBtn} onPress={runAnalysis} disabled={loading}>
+            <Ionicons name="refresh" size={14} color={theme.colors.brand} />
+            <Text style={ai.retryText}>{loading ? 'Deneniyor…' : 'TEKRAR DENE'}</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {analysis && (
+        <View>
+          <View style={ai.row}>
+            <Text style={ai.rowLabel}>ÖSYM BENZERLİĞİ</Text>
+            <Text testID="ai-stars" style={ai.stars}>{stars(analysis.exam_similarity_stars || 3)}</Text>
+          </View>
+          <View style={ai.confRow}>
+            <View style={[ai.confBadge, {
+              backgroundColor: analysis.confidence === 'Yüksek' ? theme.colors.success
+                : analysis.confidence === 'Orta' ? theme.colors.brand : theme.colors.danger
+            }]}>
+              <Text style={ai.confText}>GÜVEN: {(analysis.confidence || 'Orta').toUpperCase()}</Text>
+            </View>
+          </View>
+          <Text style={ai.sectionLbl}>KONUNUN ÖNEMİ</Text>
+          <Text style={ai.sectionText}>{analysis.concept_importance}</Text>
+          <Text style={ai.sectionLbl}>ÖSYM&apos;NİN SIK KURDUĞU TUZAK</Text>
+          <Text style={ai.sectionText}>{analysis.typical_trap}</Text>
+          <Text style={ai.sectionLbl}>STRATEJİK İPUCU</Text>
+          <Text style={ai.sectionText}>{analysis.strategic_hint}</Text>
+          {Array.isArray(analysis.socratic_steps) && analysis.socratic_steps.length > 0 && (
+            <>
+              <Text style={ai.sectionLbl}>SOKRATİK REHBER</Text>
+              {analysis.socratic_steps.map((step: string, i: number) => (
+                <View key={i} style={ai.stepRow}>
+                  <View style={ai.stepBullet}><Text style={ai.stepBulletText}>{i + 1}</Text></View>
+                  <Text style={ai.stepText}>{step}</Text>
+                </View>
+              ))}
+            </>
+          )}
+
+          {!solutionText && !solError && (
+            <Pressable testID="ai-tutor-reveal" style={ai.revealBtn} onPress={revealSolution} disabled={solLoading}>
+              {solLoading ? <ActivityIndicator color={theme.colors.onBrand} /> : (
+                <>
+                  <Ionicons name="eye" size={16} color={theme.colors.onBrand} />
+                  <Text style={ai.revealText}>ÇÖZÜMÜ GÖSTER</Text>
+                </>
+              )}
+            </Pressable>
+          )}
+
+          {solError && (
+            <View style={ai.errorBox}>
+              <Text style={ai.errorText}>{solError}</Text>
+              <Pressable testID="ai-tutor-reveal-retry" style={ai.retryBtn} onPress={revealSolution}>
+                <Ionicons name="refresh" size={14} color={theme.colors.brand} />
+                <Text style={ai.retryText}>TEKRAR DENE</Text>
+              </Pressable>
+            </View>
+          )}
+
+          {solutionText && (
+            <View style={ai.solutionBox}>
+              <View style={ai.solHead2}>
+                <Ionicons name="checkmark-done" size={14} color={theme.colors.success} />
+                <Text style={ai.solHeadText2}>REHBERLİ ÇÖZÜM</Text>
+              </View>
+              <Text testID="ai-solution-text" style={ai.solutionText}>{solutionText}</Text>
+            </View>
+          )}
+        </View>
+      )}
+
+      {rawText && !analysis && (
+        <View>
+          <Text style={ai.sectionText}>{rawText}</Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
 
 // ---------------- Solve Modal (note + optional solution image) ----------------
 function SolveModal({ q, onClose, onSubmit }: { q: Q | null; onClose: () => void; onSubmit: (note: string, img: string) => void }) {
@@ -743,6 +889,39 @@ const sv = StyleSheet.create({
   noteInput: { backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, color: theme.colors.onSurface, padding: 12, fontSize: 14, borderRadius: theme.radius.sm, minHeight: 90 },
   skipBtn: { flex: 1, backgroundColor: 'transparent', borderWidth: 1, borderColor: theme.colors.border, paddingVertical: 10, alignItems: 'center', borderRadius: theme.radius.sm },
   skipText: { color: theme.colors.onSurfaceSecondary, fontWeight: '700', letterSpacing: 1, fontSize: 11 },
+});
+
+const ai = StyleSheet.create({
+  card: { marginTop: 16, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: '#8B5CF6', borderLeftWidth: 4, padding: 12, borderRadius: theme.radius.md },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
+  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  headerText: { color: theme.colors.onSurface, fontSize: 12, fontWeight: '900', letterSpacing: 1.2 },
+  aiPill: { backgroundColor: '#8B5CF6', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 2 },
+  aiPillText: { color: '#fff', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
+  runBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#8B5CF6', paddingVertical: 12, borderRadius: theme.radius.sm },
+  runBtnText: { color: '#fff', fontWeight: '900', letterSpacing: 1.2, fontSize: 12 },
+  errorBox: { backgroundColor: '#7F1D1D', borderWidth: 1, borderColor: theme.colors.danger, padding: 10, borderRadius: theme.radius.sm, marginTop: 6 },
+  errorText: { color: '#fff', fontSize: 12 },
+  retryBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 8 },
+  retryText: { color: theme.colors.brand, fontWeight: '900', fontSize: 11, letterSpacing: 1 },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
+  rowLabel: { color: theme.colors.onSurfaceSecondary, fontSize: 10, fontWeight: '800', letterSpacing: 1.5 },
+  stars: { color: '#F59E0B', fontSize: 18, fontWeight: '900', letterSpacing: 2 },
+  confRow: { flexDirection: 'row', marginBottom: 8 },
+  confBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 2 },
+  confText: { color: '#fff', fontSize: 10, fontWeight: '900', letterSpacing: 1 },
+  sectionLbl: { color: '#8B5CF6', fontSize: 10, fontWeight: '900', letterSpacing: 1.5, marginTop: 12, marginBottom: 4 },
+  sectionText: { color: theme.colors.onSurface, fontSize: 13, lineHeight: 20 },
+  stepRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginTop: 6 },
+  stepBullet: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#8B5CF6', alignItems: 'center', justifyContent: 'center', marginTop: 1 },
+  stepBulletText: { color: '#fff', fontSize: 10, fontWeight: '900' },
+  stepText: { flex: 1, color: theme.colors.onSurface, fontSize: 13, lineHeight: 19 },
+  revealBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: theme.colors.brand, paddingVertical: 11, borderRadius: theme.radius.sm, marginTop: 14 },
+  revealText: { color: theme.colors.onBrand, fontWeight: '900', letterSpacing: 1.2, fontSize: 12 },
+  solutionBox: { backgroundColor: theme.colors.surfaceTertiary, borderWidth: 1, borderColor: theme.colors.success, borderLeftWidth: 3, padding: 10, borderRadius: theme.radius.sm, marginTop: 12 },
+  solHead2: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 6 },
+  solHeadText2: { color: theme.colors.success, fontSize: 10, fontWeight: '900', letterSpacing: 1.2 },
+  solutionText: { color: theme.colors.onSurface, fontSize: 13, lineHeight: 20 },
 });
 
 

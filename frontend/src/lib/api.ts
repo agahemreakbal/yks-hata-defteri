@@ -68,7 +68,12 @@ export const api = {
   criticalQuestions: () => request<any[]>('/critical-questions'),
   analyticsSummary: () => request<any>('/analytics/summary'),
   listTrials: () => request<any[]>('/trials'),
-  createTrial: (body: { name: string; date: string; tyt_net: number; ayt_net: number }) =>
+  createTrial: (body: { name: string; date: string; tyt_net: number; ayt_net: number; kind?: string; subject?: string }) =>
     request<any>('/trials', { method: 'POST', body: JSON.stringify(body) }),
   deleteTrial: (tid: string) => request<any>(`/trials/${tid}`, { method: 'DELETE' }),
+  dailyMissions: () => request<{ missions: any[]; message: string | null }>('/missions/today'),
+  weeklyQuiz: () => request<{ quiz: any[]; total_pending: number }>('/weekly-quiz'),
+  chronicRisks: () => request<{ items: any[] }>('/analytics/chronic-risks'),
+  aiTutor: (qid: string, revealSolution = false) =>
+    request<any>(`/ai-tutor/${qid}`, { method: 'POST', body: JSON.stringify({ reveal_solution: revealSolution }) }),
 };

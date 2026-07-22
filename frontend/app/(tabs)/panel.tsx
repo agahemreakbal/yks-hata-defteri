@@ -19,15 +19,28 @@ export default function PanelScreen() {
   const { user, refresh, logout } = useAuth();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [critical, setCritical] = useState<CriticalQ[]>([]);
+  const [missions, setMissions] = useState<Task[]>([]);
+  const [missionsMsg, setMissionsMsg] = useState<string | null>(null);
+  const [quiz, setQuiz] = useState<any[]>([]);
+  const [quizTotal, setQuizTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [t, c] = await Promise.all([api.getTodayTasks(), api.criticalQuestions()]);
+      const [t, c, m, wq] = await Promise.all([
+        api.getTodayTasks(),
+        api.criticalQuestions(),
+        api.dailyMissions(),
+        api.weeklyQuiz(),
+      ]);
       setTasks(t);
       setCritical(c);
+      setMissions(m.missions || []);
+      setMissionsMsg(m.message);
+      setQuiz(wq.quiz || []);
+      setQuizTotal(wq.total_pending || 0);
       await refresh();
     } catch (e) {
       console.log('load error', e);
@@ -77,6 +90,58 @@ export default function PanelScreen() {
 
         {/* YKS 2027 Countdown */}
         <CountdownCard />
+
+        {/* AI Daily Missions (🎯 Bugünkü Görev) */}
+        <View style={s.section}>
+          <View style={s.sectionHeaderRow}>
+            <Text style={{ fontSize: 16 }}>🎯</Text>
+            <Text style={s.sectionTitle}>BUGÜNKÜ GÖREV</Text>
+            <View style={{ flex: 1 }} />
+            <View style={s.aiTag}><Text style={s.aiTagText}>AI ÖNERİSİ</Text></View>
+          </View>
+          {missions.length === 0 ? (
+            <View style={s.emptyBox}>
+              <Text style={s.emptyText}>{missionsMsg || 'Görev oluşturmak için yeni sorular yükleyin.'}</Text>
+            </View>
+          ) : (
+            missions.map(t => (
+              <View key={`m-${t.id}`} testID={`mission-${t.course}-${t.topic}`} style={[s.taskRow, t.is_critical && s.taskRowCritical, !t.is_critical && t.priority === 'Yüksek Öncelik' && s.taskRowHighPri]}>
+                <View style={{ flex: 1 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <Text style={s.taskCourse}>{t.course}</Text>
+                    {t.is_critical && <View style={s.tag}><Text style={s.tagText}>KRİTİK</Text></View>}
+                    {t.priority && t.priority !== 'Orta Öncelik' && (
+                      <View style={[s.priTag, { backgroundColor: PRIORITY_COLORS[t.priority] }]}>
+                        <Text style={s.priTagText}>{t.priority === 'Yüksek Öncelik' ? 'YÜKSEK' : 'DÜŞÜK'}</Text>
+                      </View>
+                    )}
+                  </View>
+                  <Text style={s.taskTopic}>{t.topic} — {t.question_count} soru</Text>
+                </View>
+                <View style={s.taskBtns}>
+                  <Pressable
+                    testID={`mission-complete-${t.course}-${t.topic}`}
+                    onPress={() => doAction(t.id, 'complete')}
+                    disabled={busyId === t.id}
+                    style={[s.btnComplete, busyId === t.id && { opacity: 0.5 }]}
+                  >
+                    <Ionicons name="checkmark" size={16} color={theme.colors.onBrand} />
+                    <Text style={s.btnCompleteText}>TAMAM</Text>
+                  </Pressable>
+                  <Pressable
+                    testID={`mission-postpone-${t.course}-${t.topic}`}
+                    onPress={() => doAction(t.id, 'postpone')}
+                    disabled={busyId === t.id}
+                    style={[s.btnPostpone, busyId === t.id && { opacity: 0.5 }]}
+                  >
+                    <Ionicons name="time-outline" size={16} color={theme.colors.onSurface} />
+                    <Text style={s.btnPostponeText}>ERTELE</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ))
+          )}
+        </View>
 
         {/* Streak Counter */}
         <View style={s.streakBox}>
@@ -178,6 +243,39 @@ export default function PanelScreen() {
             ))
           )}
         </View>
+
+        {/* Weekly Mini Quiz */}
+        <View style={s.section}>
+          <View style={s.sectionHeaderRow}>
+            <Text style={{ fontSize: 16 }}>🧠</Text>
+            <Text style={s.sectionTitle}>HAFTALIK MİNİ TARAMA</Text>
+            <View style={{ flex: 1 }} />
+            {quiz.length > 0 && (
+              <Text style={s.smallMeta}>{quiz.length}/{quizTotal}</Text>
+            )}
+          </View>
+          {quiz.length === 0 ? (
+            <View style={s.emptyBox}>
+              <Text style={s.emptyText}>Tekrar edilecek bekleyen soru yok. Havuza yeni sorular ekleyin.</Text>
+            </View>
+          ) : (
+            <>
+              <Text style={s.caption}>Bekleyen ve süresi geçmiş sorulardan hızlı tarama.</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingRight: 8 }}>
+                {quiz.map(q => (
+                  <View key={`q-${q.id}`} testID={`quiz-item-${q.id}`} style={[s.quizCard, q.is_expired && { borderColor: theme.colors.danger }]}>
+                    {q.image_base64 ? (
+                      <Image source={{ uri: `data:image/jpeg;base64,${q.image_base64}` }} style={s.quizImg} />
+                    ) : <View style={[s.quizImg, { backgroundColor: theme.colors.surfaceTertiary }]} />}
+                    {q.is_expired && <View style={s.quizBadge}><Text style={s.quizBadgeText}>SÜRESİ GEÇTİ</Text></View>}
+                    <Text style={s.quizCourse} numberOfLines={1}>{q.course}</Text>
+                    <Text style={s.quizTopic} numberOfLines={1}>{q.topic}</Text>
+                  </View>
+                ))}
+              </ScrollView>
+            </>
+          )}
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -259,4 +357,14 @@ const s = StyleSheet.create({
   btnCompleteText: { color: theme.colors.onBrand, fontWeight: '900', fontSize: 12, letterSpacing: 1 },
   btnPostpone: { flex: 1, backgroundColor: theme.colors.surfaceTertiary, paddingVertical: 10, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 4, borderRadius: theme.radius.sm, borderWidth: 1, borderColor: theme.colors.border },
   btnPostponeText: { color: theme.colors.onSurface, fontWeight: '700', fontSize: 12, letterSpacing: 1 },
+  aiTag: { backgroundColor: '#8B5CF6', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 2 },
+  aiTagText: { color: '#fff', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
+  smallMeta: { color: theme.colors.brand, fontSize: 11, fontWeight: '900' },
+  caption: { color: theme.colors.onSurfaceSecondary, fontSize: 11, marginBottom: 10 },
+  quizCard: { width: 130, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, padding: theme.spacing.sm, borderRadius: theme.radius.md },
+  quizImg: { width: '100%', height: 80, borderRadius: theme.radius.sm, marginBottom: 6 },
+  quizBadge: { position: 'absolute', top: 10, left: 10, backgroundColor: theme.colors.danger, paddingHorizontal: 5, paddingVertical: 2 },
+  quizBadgeText: { color: '#fff', fontSize: 8, fontWeight: '900', letterSpacing: 1 },
+  quizCourse: { color: theme.colors.brand, fontSize: 11, fontWeight: '800' },
+  quizTopic: { color: theme.colors.onSurfaceSecondary, fontSize: 10, marginTop: 2 },
 });
