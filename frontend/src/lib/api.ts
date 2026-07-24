@@ -68,9 +68,22 @@ export const api = {
   criticalQuestions: () => request<any[]>('/critical-questions'),
   analyticsSummary: () => request<any>('/analytics/summary'),
   listTrials: () => request<any[]>('/trials'),
-  createTrial: (body: { name: string; date: string; tyt_net: number; ayt_net: number; kind?: string; subject?: string }) =>
+  createTrial: (body: {
+    name?: string; date: string; tyt_net?: number; ayt_net?: number;
+    kind?: string; subject?: string;
+    exam_type?: 'TYT' | 'AYT';
+    correct?: number; wrong?: number; blank?: number;
+    duration_min?: number; publisher?: string; note?: string;
+  }) =>
     request<any>('/trials', { method: 'POST', body: JSON.stringify(body) }),
   deleteTrial: (tid: string) => request<any>(`/trials/${tid}`, { method: 'DELETE' }),
+  branchTrialStats: () => request<{
+    total: number; average_net: number; improvement_pct: number;
+    best_subject: { subject: string; average_net: number } | null;
+    weakest_subject: { subject: string; average_net: number } | null;
+    per_subject: { subject: string; count: number; last_net: number; best_net: number; average_net: number; improvement_pct: number; trend: { date: string; net: number }[]; exam_type?: string }[];
+    recent: { id: string; subject: string; exam_type?: string; date: string; net: number; correct?: number; wrong?: number; blank?: number; duration_min?: number; publisher?: string }[];
+  }>('/trials/branch-stats'),
   dailyMissions: () => request<{ missions: any[]; message: string | null }>('/missions/today'),
   weeklyQuiz: () => request<{ quiz: any[]; total_pending: number }>('/weekly-quiz'),
   chronicRisks: () => request<{ items: any[] }>('/analytics/chronic-risks'),

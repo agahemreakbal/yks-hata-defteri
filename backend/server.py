@@ -179,12 +179,20 @@ class SolveIn(BaseModel):
     solution_image_base64: Optional[str] = None
 
 class TrialCreate(BaseModel):
-    name: str
+    name: Optional[str] = None
     date: str  # YYYY-MM-DD
-    tyt_net: float
-    ayt_net: float
+    tyt_net: Optional[float] = None
+    ayt_net: Optional[float] = None
     kind: Optional[str] = 'Genel'  # 'Genel' | 'Branş'
     subject: Optional[str] = None  # only for Branş, e.g. 'TYT Matematik'
+    # Branş denemesi ek alanlar (opsiyonel — Genel deneme için None kalabilir)
+    exam_type: Optional[str] = None  # 'TYT' | 'AYT'
+    correct: Optional[int] = None
+    wrong: Optional[int] = None
+    blank: Optional[int] = None
+    duration_min: Optional[int] = None
+    publisher: Optional[str] = None
+    note: Optional[str] = None
 
 class TrialOut(BaseModel):
     id: str
@@ -195,6 +203,14 @@ class TrialOut(BaseModel):
     kind: str = 'Genel'
     subject: Optional[str] = None
     created_at: str
+    exam_type: Optional[str] = None
+    correct: Optional[int] = None
+    wrong: Optional[int] = None
+    blank: Optional[int] = None
+    duration_min: Optional[int] = None
+    publisher: Optional[str] = None
+    note: Optional[str] = None
+    net: Optional[float] = None  # Branş net (D - Y/4)
 
 class TaskItem(BaseModel):
     id: str  # deterministic id: course|topic
@@ -563,8 +579,6 @@ async def analytics_summary(user=Depends(get_current_user)):
 # ---------- Trials (Deneme) ----------
 @api_router.post('/trials', response_model=TrialOut)
 async def create_trial(body: TrialCreate, user=Depends(get_current_user)):
-    if not body.name.strip():
-        raise HTTPException(400, 'Deneme adı gerekli')
     try:
         datetime.strptime(body.date, '%Y-%m-%d')
     except Exception:
@@ -572,34 +586,95 @@ async def create_trial(body: TrialCreate, user=Depends(get_current_user)):
     kind = (body.kind or 'Genel').strip()
     if kind not in ('Genel', 'Branş'):
         raise HTTPException(400, 'Geçersiz deneme tipi')
+
     subject = None
+    exam_type = (body.exam_type or '').strip() or None
+    net_val: Optional[float] = None
+    correct = body.correct
+    wrong = body.wrong
+    blank = body.blank
+    duration_min = body.duration_min
+    publisher = (body.publisher or None) if body.publisher else None
+    note = (body.note or None) if body.note else None
+
     if kind == 'Branş':
         if not body.subject or body.subject not in YKS_COURSES:
             raise HTTPException(400, 'Branş denemesi için geçerli ders gerekli')
         subject = body.subject
+        # exam_type: prefer body value, else infer from subject prefix
+        if not exam_type:
+            exam_type = 'TYT' if subject.startswith('TYT ') else ('AYT' if subject.startswith('AYT ') else None)
+        if exam_type not in ('TYT', 'AYT'):
+            raise HTTPException(400, 'Sınav türü TYT veya AYT olmalı')
+        # Course/examType tutarlılığı
+        if not subject.startswith(f'{exam_type} '):
+            raise HTTPException(400, f'{exam_type} için geçerli ders seçin')
+        # Doğru/Yanlış zorunlu (Boş opsiyonel)
+        if correct is None or wrong is None:
+            raise HTTPException(400, 'Branş denemesi için Doğru ve Yanlış sayısı zorunlu')
+        if correct < 0 or wrong < 0 or (blank is not None and blank < 0):
+            raise HTTPException(400, 'Sayısal değerler negatif olamaz')
+        # Net = D - Y/4
+        net_val = round(float(correct) - float(wrong) / 4.0, 2)
+        # Kolaylık için özet olarak tyt_net/ayt_net alanlarına da yansıt (grafiklerde kullanılıyor)
+        tyt_net = float(net_val) if exam_type == 'TYT' else 0.0
+        ayt_net = float(net_val) if exam_type == 'AYT' else 0.0
+        # İsim yoksa otomatik üret
+        trial_name = (body.name or '').strip() or f'{subject} Branş Denemesi'
+    else:
+        # Genel deneme — geri uyumluluk
+        if not (body.name or '').strip():
+            raise HTTPException(400, 'Deneme adı gerekli')
+        if body.tyt_net is None or body.ayt_net is None:
+            raise HTTPException(400, 'Genel deneme için TYT ve AYT net gerekli')
+        tyt_net = float(body.tyt_net)
+        ayt_net = float(body.ayt_net)
+        trial_name = body.name.strip()
+
     tid = str(uuid.uuid4())
     doc = {
         'id': tid, 'user_id': user['id'],
-        'name': body.name.strip(),
+        'name': trial_name,
         'date': body.date,
-        'tyt_net': float(body.tyt_net),
-        'ayt_net': float(body.ayt_net),
+        'tyt_net': tyt_net,
+        'ayt_net': ayt_net,
         'kind': kind,
         'subject': subject,
+        'exam_type': exam_type,
+        'correct': correct,
+        'wrong': wrong,
+        'blank': blank,
+        'duration_min': duration_min,
+        'publisher': publisher,
+        'note': note,
+        'net': net_val,
         'created_at': datetime.now(timezone.utc).isoformat(),
     }
     await db.trials.insert_one(doc)
-    return TrialOut(**{k: doc[k] for k in ('id', 'name', 'date', 'tyt_net', 'ayt_net', 'kind', 'subject', 'created_at')})
+    doc.pop('_id', None)
+    return TrialOut(**{k: doc.get(k) for k in TrialOut.model_fields.keys()})
 
 @api_router.get('/trials', response_model=List[TrialOut])
 async def list_trials(user=Depends(get_current_user)):
     docs = await db.trials.find({'user_id': user['id']}, {'_id': 0}).sort('date', 1).to_list(500)
-    return [TrialOut(
-        id=d['id'], name=d['name'], date=d['date'],
-        tyt_net=d.get('tyt_net', 0.0), ayt_net=d.get('ayt_net', 0.0),
-        kind=d.get('kind', 'Genel'), subject=d.get('subject'),
-        created_at=d.get('created_at', datetime.now(timezone.utc).isoformat()),
-    ) for d in docs]
+    out: List[TrialOut] = []
+    for d in docs:
+        # Legacy dokümanlarda net alanı yoksa branş denemesi için hesapla
+        net_val = d.get('net')
+        if net_val is None and d.get('kind') == 'Branş' and d.get('correct') is not None and d.get('wrong') is not None:
+            net_val = round(float(d['correct']) - float(d['wrong']) / 4.0, 2)
+        out.append(TrialOut(
+            id=d['id'], name=d.get('name', 'Deneme'), date=d['date'],
+            tyt_net=d.get('tyt_net', 0.0), ayt_net=d.get('ayt_net', 0.0),
+            kind=d.get('kind', 'Genel'), subject=d.get('subject'),
+            created_at=d.get('created_at', datetime.now(timezone.utc).isoformat()),
+            exam_type=d.get('exam_type'),
+            correct=d.get('correct'), wrong=d.get('wrong'),
+            blank=d.get('blank'), duration_min=d.get('duration_min'),
+            publisher=d.get('publisher'), note=d.get('note'),
+            net=net_val,
+        ))
+    return out
 
 @api_router.delete('/trials/{tid}')
 async def delete_trial(tid: str, user=Depends(get_current_user)):
@@ -607,6 +682,81 @@ async def delete_trial(tid: str, user=Depends(get_current_user)):
     if res.deleted_count == 0:
         raise HTTPException(404, 'Deneme bulunamadı')
     return {'ok': True}
+
+@api_router.get('/trials/branch-stats')
+async def branch_trial_stats(user=Depends(get_current_user)):
+    """Branş denemesi ders bazlı analitik: son/en iyi/ortalama net, trend, gelişim %,
+    en başarılı/en zayıf ders, toplam sayı. Yalnızca kind='Branş' kayıtları."""
+    docs = await db.trials.find(
+        {'user_id': user['id'], 'kind': 'Branş'}, {'_id': 0}
+    ).sort('date', 1).to_list(1000)
+
+    # Legacy uyumluluk: net alanı yoksa hesapla
+    for d in docs:
+        if d.get('net') is None and d.get('correct') is not None and d.get('wrong') is not None:
+            d['net'] = round(float(d['correct']) - float(d['wrong']) / 4.0, 2)
+
+    total = len(docs)
+    if total == 0:
+        return {
+            'total': 0, 'average_net': 0.0, 'best_subject': None,
+            'weakest_subject': None, 'improvement_pct': 0.0,
+            'per_subject': [], 'recent': [],
+        }
+
+    # Per-subject aggregation
+    by_subject: Dict[str, List[Dict[str, Any]]] = {}
+    for d in docs:
+        subj = d.get('subject') or 'Belirtilmemiş'
+        by_subject.setdefault(subj, []).append(d)
+
+    per_subject = []
+    for subj, items in by_subject.items():
+        nets = [float(x.get('net') or 0.0) for x in items]
+        last_net = float(items[-1].get('net') or 0.0)
+        best_net = max(nets)
+        avg_net = round(sum(nets) / len(nets), 2)
+        # Gelişim %: (son - ilk) / max(|ilk|, 1) * 100
+        first_net = float(items[0].get('net') or 0.0)
+        improvement = round(((last_net - first_net) / max(abs(first_net), 1.0)) * 100.0, 1) if len(items) > 1 else 0.0
+        per_subject.append({
+            'subject': subj,
+            'count': len(items),
+            'last_net': round(last_net, 2),
+            'best_net': round(best_net, 2),
+            'average_net': avg_net,
+            'improvement_pct': improvement,
+            'trend': [{'date': x['date'], 'net': round(float(x.get('net') or 0.0), 2)} for x in items[-10:]],
+            'exam_type': items[-1].get('exam_type'),
+        })
+    per_subject.sort(key=lambda x: -x['average_net'])
+
+    all_nets = [float(d.get('net') or 0.0) for d in docs]
+    average_net = round(sum(all_nets) / total, 2)
+    best_subject = per_subject[0] if per_subject else None
+    weakest_subject = per_subject[-1] if per_subject else None
+
+    # Genel gelişim %: ilk ve son branş denemesi netleri arası
+    first_all = float(docs[0].get('net') or 0.0)
+    last_all = float(docs[-1].get('net') or 0.0)
+    improvement_pct = round(((last_all - first_all) / max(abs(first_all), 1.0)) * 100.0, 1) if total > 1 else 0.0
+
+    recent = [{
+        'id': d['id'], 'subject': d.get('subject'), 'exam_type': d.get('exam_type'),
+        'date': d['date'], 'net': round(float(d.get('net') or 0.0), 2),
+        'correct': d.get('correct'), 'wrong': d.get('wrong'), 'blank': d.get('blank'),
+        'duration_min': d.get('duration_min'), 'publisher': d.get('publisher'),
+    } for d in docs[-10:][::-1]]
+
+    return {
+        'total': total,
+        'average_net': average_net,
+        'best_subject': {'subject': best_subject['subject'], 'average_net': best_subject['average_net']} if best_subject else None,
+        'weakest_subject': {'subject': weakest_subject['subject'], 'average_net': weakest_subject['average_net']} if weakest_subject else None,
+        'improvement_pct': improvement_pct,
+        'per_subject': per_subject,
+        'recent': recent,
+    }
 
 # ---------- Daily Missions (AI-lite: top 3 curated targets) ----------
 @api_router.get('/missions/today')

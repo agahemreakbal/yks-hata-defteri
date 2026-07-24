@@ -23,17 +23,19 @@ export default function PanelScreen() {
   const [missionsMsg, setMissionsMsg] = useState<string | null>(null);
   const [quiz, setQuiz] = useState<any[]>([]);
   const [quizTotal, setQuizTotal] = useState(0);
+  const [branchSummary, setBranchSummary] = useState<{ total: number; average_net: number; improvement_pct: number; best_subject: { subject: string; average_net: number } | null; weakest_subject: { subject: string; average_net: number } | null } | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [t, c, m, wq] = await Promise.all([
+      const [t, c, m, wq, bs] = await Promise.all([
         api.getTodayTasks(),
         api.criticalQuestions(),
         api.dailyMissions(),
         api.weeklyQuiz(),
+        api.branchTrialStats(),
       ]);
       setTasks(t);
       setCritical(c);
@@ -41,6 +43,10 @@ export default function PanelScreen() {
       setMissionsMsg(m.message);
       setQuiz(wq.quiz || []);
       setQuizTotal(wq.total_pending || 0);
+      setBranchSummary({
+        total: bs.total, average_net: bs.average_net, improvement_pct: bs.improvement_pct,
+        best_subject: bs.best_subject, weakest_subject: bs.weakest_subject,
+      });
       await refresh();
     } catch (e) {
       console.log('load error', e);
@@ -162,6 +168,54 @@ export default function PanelScreen() {
             </View>
           </View>
         </View>
+
+        {/* Branş Denemesi Özeti */}
+        {branchSummary && branchSummary.total > 0 && (
+          <View testID="branch-summary-card" style={s.branchCard}>
+            <View style={s.branchCardHead}>
+              <Text style={{ fontSize: 14 }}>📘</Text>
+              <Text style={s.branchCardTitle}>BRANŞ DENEMESİ ÖZETİ</Text>
+            </View>
+            <View style={s.branchCardStats}>
+              <View style={s.branchCardStat}>
+                <Text testID="branch-summary-total" style={s.branchCardNum}>{branchSummary.total}</Text>
+                <Text style={s.branchCardLbl}>TOPLAM</Text>
+              </View>
+              <View style={s.branchCardDivider} />
+              <View style={s.branchCardStat}>
+                <Text testID="branch-summary-avg" style={[s.branchCardNum, { color: '#8B5CF6' }]}>{branchSummary.average_net.toFixed(2)}</Text>
+                <Text style={s.branchCardLbl}>ORT. NET</Text>
+              </View>
+              <View style={s.branchCardDivider} />
+              <View style={s.branchCardStat}>
+                <Text testID="branch-summary-improvement" style={[s.branchCardNum, { color: branchSummary.improvement_pct >= 0 ? theme.colors.success : theme.colors.danger }]}>
+                  {branchSummary.improvement_pct >= 0 ? '+' : ''}{branchSummary.improvement_pct.toFixed(0)}%
+                </Text>
+                <Text style={s.branchCardLbl}>GELİŞİM</Text>
+              </View>
+            </View>
+            {(branchSummary.best_subject || branchSummary.weakest_subject) && (
+              <View style={{ marginTop: 10, gap: 6 }}>
+                {branchSummary.best_subject && (
+                  <View style={s.branchCardMiniRow}>
+                    <Text style={s.branchCardMiniLbl}>🏆 EN BAŞARILI:</Text>
+                    <Text style={s.branchCardMiniVal} numberOfLines={1}>
+                      {branchSummary.best_subject.subject} · {branchSummary.best_subject.average_net.toFixed(2)}
+                    </Text>
+                  </View>
+                )}
+                {branchSummary.weakest_subject && branchSummary.weakest_subject.subject !== branchSummary.best_subject?.subject && (
+                  <View style={s.branchCardMiniRow}>
+                    <Text style={[s.branchCardMiniLbl, { color: theme.colors.danger }]}>⚠️ EN ZAYIF:</Text>
+                    <Text style={s.branchCardMiniVal} numberOfLines={1}>
+                      {branchSummary.weakest_subject.subject} · {branchSummary.weakest_subject.average_net.toFixed(2)}
+                    </Text>
+                  </View>
+                )}
+              </View>
+            )}
+          </View>
+        )}
 
         {/* Critical Repeat */}
         <View style={s.section}>
@@ -367,4 +421,15 @@ const s = StyleSheet.create({
   quizBadgeText: { color: '#fff', fontSize: 8, fontWeight: '900', letterSpacing: 1 },
   quizCourse: { color: theme.colors.brand, fontSize: 11, fontWeight: '800' },
   quizTopic: { color: theme.colors.onSurfaceSecondary, fontSize: 10, marginTop: 2 },
+  branchCard: { backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: '#8B5CF6', borderLeftWidth: 4, padding: theme.spacing.lg, borderRadius: theme.radius.md, marginBottom: theme.spacing.xl },
+  branchCardHead: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 },
+  branchCardTitle: { color: theme.colors.onSurface, fontSize: 12, fontWeight: '900', letterSpacing: 1.5 },
+  branchCardStats: { flexDirection: 'row', alignItems: 'center' },
+  branchCardStat: { flex: 1, alignItems: 'center' },
+  branchCardNum: { color: theme.colors.onSurface, fontSize: 22, fontWeight: '900' },
+  branchCardLbl: { color: theme.colors.onSurfaceSecondary, fontSize: 9, letterSpacing: 1.2, fontWeight: '700', marginTop: 2 },
+  branchCardDivider: { width: 1, height: 28, backgroundColor: theme.colors.border },
+  branchCardMiniRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  branchCardMiniLbl: { color: theme.colors.success, fontSize: 10, fontWeight: '900', letterSpacing: 0.5 },
+  branchCardMiniVal: { flex: 1, color: theme.colors.onSurface, fontSize: 11, fontWeight: '700' },
 });

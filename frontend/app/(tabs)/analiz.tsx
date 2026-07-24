@@ -6,7 +6,15 @@ import { Ionicons } from '@expo/vector-icons';
 import { theme } from '@/src/lib/theme';
 import { api } from '@/src/lib/api';
 
-type Trial = { id: string; name: string; date: string; tyt_net: number; ayt_net: number; created_at: string };
+type Trial = { id: string; name: string; date: string; tyt_net: number; ayt_net: number; created_at: string; kind?: string; subject?: string; exam_type?: string; correct?: number; wrong?: number; blank?: number; duration_min?: number; publisher?: string; note?: string; net?: number };
+
+type BranchStats = {
+  total: number; average_net: number; improvement_pct: number;
+  best_subject: { subject: string; average_net: number } | null;
+  weakest_subject: { subject: string; average_net: number } | null;
+  per_subject: { subject: string; count: number; last_net: number; best_net: number; average_net: number; improvement_pct: number; trend: { date: string; net: number }[]; exam_type?: string }[];
+  recent: { id: string; subject: string; exam_type?: string; date: string; net: number; correct?: number; wrong?: number; blank?: number; duration_min?: number; publisher?: string }[];
+};
 
 type Summary = {
   total_questions: number;
@@ -39,6 +47,7 @@ const W = Dimensions.get('window').width;
 export default function AnalizScreen() {
   const [data, setData] = useState<Summary | null>(null);
   const [trials, setTrials] = useState<Trial[]>([]);
+  const [branchStats, setBranchStats] = useState<BranchStats | null>(null);
   const [risks, setRisks] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -46,14 +55,16 @@ export default function AnalizScreen() {
 
   const load = useCallback(async () => {
     try {
-      const [s, t, r] = await Promise.all([
+      const [s, t, r, bs] = await Promise.all([
         api.analyticsSummary(),
         api.listTrials(),
         api.chronicRisks(),
+        api.branchTrialStats(),
       ]);
       setData(s);
       setTrials(t);
       setRisks(r.items || []);
+      setBranchStats(bs);
     } catch (e) { console.log(e); }
   }, []);
 
@@ -269,11 +280,26 @@ export default function AnalizScreen() {
                             <Text style={s.trialKindText}>{(t.kind || 'Genel').toUpperCase()}</Text>
                           </View>
                         </View>
-                        <Text style={s.trialDate}>{t.date}{t.subject ? ` · ${t.subject}` : ''}</Text>
+                        <Text style={s.trialDate}>
+                          {t.date}
+                          {t.subject ? ` · ${t.subject}` : ''}
+                          {t.kind === 'Branş' && t.correct != null ? ` · D:${t.correct} Y:${t.wrong ?? 0}${t.blank != null ? ` B:${t.blank}` : ''}` : ''}
+                        </Text>
                       </View>
                       <View style={s.trialNets}>
-                        <Text style={s.trialNet}><Text style={{ color: theme.colors.brand, fontWeight: '900' }}>{t.tyt_net.toFixed(1)}</Text> TYT</Text>
-                        <Text style={s.trialNet}><Text style={{ color: '#8B5CF6', fontWeight: '900' }}>{t.ayt_net.toFixed(1)}</Text> AYT</Text>
+                        {t.kind === 'Branş' ? (
+                          <Text style={s.trialNet}>
+                            <Text style={{ color: t.exam_type === 'AYT' ? '#8B5CF6' : theme.colors.brand, fontWeight: '900' }}>
+                              {(t.net ?? 0).toFixed(2)}
+                            </Text>
+                            {' '}NET
+                          </Text>
+                        ) : (
+                          <>
+                            <Text style={s.trialNet}><Text style={{ color: theme.colors.brand, fontWeight: '900' }}>{t.tyt_net.toFixed(1)}</Text> TYT</Text>
+                            <Text style={s.trialNet}><Text style={{ color: '#8B5CF6', fontWeight: '900' }}>{t.ayt_net.toFixed(1)}</Text> AYT</Text>
+                          </>
+                        )}
                       </View>
                       <Pressable testID={`trial-del-${t.id}`} onPress={() => deleteTrial(t.id)} style={{ padding: 6 }}>
                         <Ionicons name="trash-outline" size={16} color={theme.colors.danger} />
@@ -285,6 +311,88 @@ export default function AnalizScreen() {
             )}
           </View>
         </View>
+
+        {/* Branş Denemesi İstatistiği */}
+        {branchStats && branchStats.total > 0 && (
+          <View style={s.section}>
+            <View style={s.sectionHeader}>
+              <View style={[s.dotAmber, { backgroundColor: '#8B5CF6' }]} />
+              <Text style={s.sectionTitle}>BRANŞ DENEMESİ İSTATİSTİĞİ</Text>
+            </View>
+            <Text style={s.caption}>Ders bazlı net gelişimi, en başarılı ve zayıf branşlar</Text>
+
+            <View style={s.card}>
+              <View style={s.branchSummaryRow}>
+                <View style={s.branchStatBox}>
+                  <Text testID="branch-total" style={s.branchStatNum}>{branchStats.total}</Text>
+                  <Text style={s.branchStatLbl}>TOPLAM</Text>
+                </View>
+                <View style={s.vDivider} />
+                <View style={s.branchStatBox}>
+                  <Text testID="branch-avg-net" style={[s.branchStatNum, { color: '#8B5CF6' }]}>{branchStats.average_net.toFixed(2)}</Text>
+                  <Text style={s.branchStatLbl}>ORT. NET</Text>
+                </View>
+                <View style={s.vDivider} />
+                <View style={s.branchStatBox}>
+                  <Text testID="branch-improvement" style={[s.branchStatNum, { color: branchStats.improvement_pct >= 0 ? theme.colors.success : theme.colors.danger }]}>
+                    {branchStats.improvement_pct >= 0 ? '+' : ''}{branchStats.improvement_pct.toFixed(0)}%
+                  </Text>
+                  <Text style={s.branchStatLbl}>GELİŞİM</Text>
+                </View>
+              </View>
+
+              {(branchStats.best_subject || branchStats.weakest_subject) && (
+                <View style={{ marginTop: 14, gap: 8 }}>
+                  {branchStats.best_subject && (
+                    <View testID="branch-best" style={[s.branchTopRow, { borderColor: theme.colors.success }]}>
+                      <Ionicons name="trophy" size={16} color={theme.colors.success} />
+                      <Text style={s.branchTopLbl}>EN BAŞARILI</Text>
+                      <Text style={s.branchTopSubject} numberOfLines={1}>{branchStats.best_subject.subject}</Text>
+                      <Text style={[s.branchTopNet, { color: theme.colors.success }]}>{branchStats.best_subject.average_net.toFixed(2)}</Text>
+                    </View>
+                  )}
+                  {branchStats.weakest_subject && branchStats.weakest_subject.subject !== branchStats.best_subject?.subject && (
+                    <View testID="branch-weakest" style={[s.branchTopRow, { borderColor: theme.colors.danger }]}>
+                      <Ionicons name="trending-down" size={16} color={theme.colors.danger} />
+                      <Text style={s.branchTopLbl}>EN ZAYIF</Text>
+                      <Text style={s.branchTopSubject} numberOfLines={1}>{branchStats.weakest_subject.subject}</Text>
+                      <Text style={[s.branchTopNet, { color: theme.colors.danger }]}>{branchStats.weakest_subject.average_net.toFixed(2)}</Text>
+                    </View>
+                  )}
+                </View>
+              )}
+            </View>
+
+            <Text style={[s.caption, { marginTop: 14 }]}>BRANŞA GÖRE DAĞILIM</Text>
+            <View style={s.card}>
+              {branchStats.per_subject.slice(0, 8).map(ps => (
+                <View key={ps.subject} testID={`branch-ps-${ps.subject}`} style={s.branchRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.branchSubjectName} numberOfLines={1}>{ps.subject}</Text>
+                    <Text style={s.branchSubjectMeta}>
+                      {ps.count} deneme · Son: {ps.last_net.toFixed(2)} · En iyi: {ps.best_net.toFixed(2)}
+                    </Text>
+                  </View>
+                  <View style={{ alignItems: 'flex-end', gap: 2 }}>
+                    <Text style={s.branchAvgNet}>{ps.average_net.toFixed(2)}</Text>
+                    <Text style={[s.branchDelta, { color: ps.improvement_pct >= 0 ? theme.colors.success : theme.colors.danger }]}>
+                      {ps.improvement_pct >= 0 ? '↑' : '↓'} {Math.abs(ps.improvement_pct).toFixed(0)}%
+                    </Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+
+            {branchStats.recent.length > 0 && (
+              <>
+                <Text style={[s.caption, { marginTop: 14 }]}>SON 10 BRANŞ DENEMESİ TRENDİ</Text>
+                <View style={s.card}>
+                  <BranchTrendChart items={branchStats.recent.slice().reverse()} />
+                </View>
+              </>
+            )}
+          </View>
+        )}
 
         {/* Course Breakdown */}
         {data.course_breakdown.length > 0 && (
@@ -365,6 +473,44 @@ function TrialChart({ trials }: { trials: Trial[] }) {
   );
 }
 
+function BranchTrendChart({ items }: { items: { date: string; net: number }[] }) {
+  const width = W - 64;
+  const height = 160;
+  const pad = { top: 16, right: 12, bottom: 24, left: 32 };
+  const chartW = width - pad.left - pad.right;
+  const chartH = height - pad.top - pad.bottom;
+  const nets = items.map(i => i.net);
+  const maxVal = Math.max(20, ...nets, 1);
+  const minVal = Math.min(0, ...nets);
+  const n = items.length;
+  const xFor = (i: number) => pad.left + (n === 1 ? chartW / 2 : (i / (n - 1)) * chartW);
+  const yFor = (v: number) => pad.top + chartH - ((v - minVal) / (maxVal - minVal || 1)) * chartH;
+  const path = items.map((it, i) => `${i === 0 ? 'M' : 'L'} ${xFor(i)} ${yFor(it.net)}`).join(' ');
+  const yTicks = 3;
+  return (
+    <View style={{ alignItems: 'center' }}>
+      <Svg width={width} height={height}>
+        {Array.from({ length: yTicks + 1 }).map((_, i) => {
+          const y = pad.top + (i / yTicks) * chartH;
+          const v = (maxVal - (i / yTicks) * (maxVal - minVal)).toFixed(1);
+          return (
+            <G key={i}>
+              <Line x1={pad.left} y1={y} x2={pad.left + chartW} y2={y} stroke={theme.colors.border} strokeWidth={1} />
+              <SvgText x={pad.left - 6} y={y + 3} fill={theme.colors.onSurfaceSecondary} fontSize={9} textAnchor="end">{v}</SvgText>
+            </G>
+          );
+        })}
+        {n > 0 && <Path d={path} stroke="#8B5CF6" strokeWidth={2.5} fill="none" />}
+        {items.map((it, i) => <Circle key={`br-${i}`} cx={xFor(i)} cy={yFor(it.net)} r={4} fill="#8B5CF6" />)}
+        {items.map((it, i) => {
+          if (n > 6 && i % Math.ceil(n / 6) !== 0 && i !== n - 1) return null;
+          return <SvgText key={`bx-${i}`} x={xFor(i)} y={height - 8} fill={theme.colors.onSurfaceSecondary} fontSize={8} textAnchor="middle">{it.date.slice(5)}</SvgText>;
+        })}
+      </Svg>
+    </View>
+  );
+}
+
 function TrialFormModal({ visible, onClose, onCreated }: { visible: boolean; onClose: () => void; onCreated: () => void }) {
   const today = new Date().toISOString().slice(0, 10);
   const [name, setName] = useState('');
@@ -372,38 +518,78 @@ function TrialFormModal({ visible, onClose, onCreated }: { visible: boolean; onC
   const [tyt, setTyt] = useState('');
   const [ayt, setAyt] = useState('');
   const [kind, setKind] = useState<'Genel' | 'Branş'>('Genel');
+  const [examType, setExamType] = useState<'TYT' | 'AYT'>('TYT');
   const [subject, setSubject] = useState('');
-  const [courses, setCourses] = useState<string[]>([]);
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [allCourses, setAllCourses] = useState<string[]>([]);
+  const [publishers, setPublishers] = useState<string[]>([]);
+  const [correct, setCorrect] = useState('');
+  const [wrong, setWrong] = useState('');
+  const [blank, setBlank] = useState('');
+  const [duration, setDuration] = useState('');
+  const [publisher, setPublisher] = useState('');
+  const [note, setNote] = useState('');
+  const [pickerOpen, setPickerOpen] = useState<false | 'subject' | 'publisher'>(false);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
     if (visible) {
       setName(''); setDate(today); setTyt(''); setAyt(''); setErr(null); setSaving(false);
-      setKind('Genel'); setSubject(''); setPickerOpen(false);
+      setKind('Genel'); setSubject(''); setExamType('TYT');
+      setCorrect(''); setWrong(''); setBlank(''); setDuration(''); setPublisher(''); setNote('');
+      setPickerOpen(false);
       (async () => {
         try {
           const c = await api.constants();
-          setCourses(Object.keys(c.courses || {}));
+          setAllCourses(Object.keys(c.courses || {}));
+          setPublishers(((c as any).publishers || []) as string[]);
         } catch { /* noop */ }
       })();
     }
   }, [visible, today]);
 
+  // Dinamik ders filtresi — Sınav Türü prefix'ine göre
+  const filteredCourses = allCourses.filter(c => c.startsWith(`${examType} `));
+
+  // Otomatik net hesabı (D - Y/4)
+  const calcNet = (): number | null => {
+    const c = parseInt(correct, 10);
+    const w = parseInt(wrong, 10);
+    if (isNaN(c) || isNaN(w)) return null;
+    return Math.round((c - w / 4) * 100) / 100;
+  };
+  const netPreview = calcNet();
+
   const submit = async () => {
-    if (!name.trim()) { setErr('Deneme adı gerekli'); return; }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { setErr('Tarih formatı: YYYY-AA-GG'); return; }
-    const tytN = parseFloat(tyt.replace(',', '.'));
-    const aytN = parseFloat(ayt.replace(',', '.'));
-    if (isNaN(tytN) || isNaN(aytN)) { setErr('TYT ve AYT net değerleri sayısal olmalı'); return; }
-    if (kind === 'Branş' && !subject) { setErr('Branş denemesi için ders seçin'); return; }
     setSaving(true); setErr(null);
     try {
-      await api.createTrial({
-        name: name.trim(), date, tyt_net: tytN, ayt_net: aytN,
-        kind, subject: kind === 'Branş' ? subject : undefined,
-      });
+      if (kind === 'Branş') {
+        if (!subject) { throw new Error('Ders seçin'); }
+        if (!subject.startsWith(`${examType} `)) { throw new Error(`${examType} için geçerli ders seçin`); }
+        const c = parseInt(correct, 10);
+        const w = parseInt(wrong, 10);
+        if (isNaN(c) || isNaN(w)) { throw new Error('Doğru ve Yanlış sayısı zorunlu'); }
+        const b = blank.trim() === '' ? undefined : parseInt(blank, 10);
+        const d = duration.trim() === '' ? undefined : parseInt(duration, 10);
+        await api.createTrial({
+          name: name.trim() || undefined, date, kind: 'Branş',
+          subject, exam_type: examType,
+          correct: c, wrong: w,
+          blank: b !== undefined && !isNaN(b) ? b : undefined,
+          duration_min: d !== undefined && !isNaN(d) ? d : undefined,
+          publisher: publisher || undefined,
+          note: note.trim() || undefined,
+        });
+      } else {
+        if (!name.trim()) { throw new Error('Deneme adı gerekli'); }
+        const tytN = parseFloat(tyt.replace(',', '.'));
+        const aytN = parseFloat(ayt.replace(',', '.'));
+        if (isNaN(tytN) || isNaN(aytN)) { throw new Error('TYT ve AYT net değerleri sayısal olmalı'); }
+        await api.createTrial({
+          name: name.trim(), date, tyt_net: tytN, ayt_net: aytN, kind: 'Genel',
+        });
+      }
       onCreated();
     } catch (e: any) { setErr(e.message || 'Kayıt başarısız'); }
     finally { setSaving(false); }
@@ -415,7 +601,7 @@ function TrialFormModal({ visible, onClose, onCreated }: { visible: boolean; onC
         <View style={tf.sheet}>
           <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
             <View style={tf.head}>
-              <Text style={tf.title}>DENEME NET EKLE</Text>
+              <Text style={tf.title}>DENEME EKLE</Text>
               <Pressable testID="trial-close" onPress={() => pickerOpen ? setPickerOpen(false) : onClose()}>
                 <Ionicons name={pickerOpen ? 'arrow-back' : 'close'} size={24} color={theme.colors.onSurface} />
               </Pressable>
@@ -439,22 +625,114 @@ function TrialFormModal({ visible, onClose, onCreated }: { visible: boolean; onC
 
               {kind === 'Branş' && (
                 <>
-                  <Text style={tf.lbl}>BRANŞ / DERS</Text>
-                  <Pressable testID="trial-subject" style={tf.dropdown} onPress={() => setPickerOpen(true)}>
-                    <Text style={[tf.ddText, !subject && { color: theme.colors.muted }]}>{subject || 'Ders seçin'}</Text>
+                  <Text style={tf.lbl}>SINAV TÜRÜ</Text>
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    {(['TYT', 'AYT'] as const).map(e => (
+                      <Pressable
+                        key={e}
+                        testID={`trial-exam-${e}`}
+                        onPress={() => { setExamType(e); setSubject(''); }}
+                        style={[tf.kindBtn, examType === e && tf.kindBtnActive]}
+                      >
+                        <Text style={[tf.kindText, examType === e && tf.kindTextActive]}>{e}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+
+                  <Text style={tf.lbl}>BRANŞ / DERS ({examType})</Text>
+                  <Pressable testID="trial-subject" style={tf.dropdown} onPress={() => setPickerOpen('subject')}>
+                    <Text style={[tf.ddText, !subject && { color: theme.colors.muted }]}>{subject || `${examType} dersini seçin`}</Text>
                     <Ionicons name="chevron-forward" size={18} color={theme.colors.onSurfaceSecondary} />
                   </Pressable>
+
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={tf.lbl}>DOĞRU</Text>
+                      <TextInput testID="trial-correct" style={tf.input} value={correct} onChangeText={setCorrect}
+                        placeholder="0" placeholderTextColor={theme.colors.muted} keyboardType="number-pad" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={tf.lbl}>YANLIŞ</Text>
+                      <TextInput testID="trial-wrong" style={tf.input} value={wrong} onChangeText={setWrong}
+                        placeholder="0" placeholderTextColor={theme.colors.muted} keyboardType="number-pad" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={tf.lbl}>BOŞ</Text>
+                      <TextInput testID="trial-blank" style={tf.input} value={blank} onChangeText={setBlank}
+                        placeholder="0" placeholderTextColor={theme.colors.muted} keyboardType="number-pad" />
+                    </View>
+                  </View>
+
+                  {/* Otomatik Net Önizleme */}
+                  <View testID="trial-net-preview" style={tf.netPreview}>
+                    <Text style={tf.netPreviewLbl}>HESAPLANAN NET</Text>
+                    <Text style={tf.netPreviewVal}>{netPreview !== null ? netPreview.toFixed(2) : '—'}</Text>
+                    <Text style={tf.netPreviewFormula}>D − Y/4</Text>
+                  </View>
+
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={tf.lbl}>SÜRE (dk)</Text>
+                      <TextInput testID="trial-duration" style={tf.input} value={duration} onChangeText={setDuration}
+                        placeholder="Opsiyonel" placeholderTextColor={theme.colors.muted} keyboardType="number-pad" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={tf.lbl}>YAYINEVİ</Text>
+                      <Pressable testID="trial-publisher" style={tf.dropdown} onPress={() => setPickerOpen('publisher')}>
+                        <Text style={[tf.ddText, !publisher && { color: theme.colors.muted }]}>{publisher || 'Opsiyonel'}</Text>
+                        <Ionicons name="chevron-down" size={16} color={theme.colors.onSurfaceSecondary} />
+                      </Pressable>
+                    </View>
+                  </View>
+
+                  <Text style={tf.lbl}>DENEME ADI (opsiyonel)</Text>
+                  <TextInput testID="trial-name" style={tf.input} value={name} onChangeText={setName}
+                    placeholder="Örn. Palme AYT Fizik Deneme 3" placeholderTextColor={theme.colors.muted} />
+
+                  <Text style={tf.lbl}>NOT (opsiyonel)</Text>
+                  <TextInput testID="trial-note" style={[tf.input, { height: 60, textAlignVertical: 'top' }]}
+                    value={note} onChangeText={setNote} multiline
+                    placeholder="Kısa notlarınız..." placeholderTextColor={theme.colors.muted} />
                 </>
               )}
 
-              <Text style={tf.lbl}>DENEME ADI</Text>
-              <TextInput
-                testID="trial-name"
-                style={tf.input}
-                value={name} onChangeText={setName}
-                placeholder="Örn. Hız Yayınları Deneme 3"
-                placeholderTextColor={theme.colors.muted}
-              />
+              {kind === 'Genel' && (
+                <>
+                  <Text style={tf.lbl}>DENEME ADI</Text>
+                  <TextInput
+                    testID="trial-name"
+                    style={tf.input}
+                    value={name} onChangeText={setName}
+                    placeholder="Örn. Hız Yayınları Deneme 3"
+                    placeholderTextColor={theme.colors.muted}
+                  />
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={tf.lbl}>TYT NET</Text>
+                      <TextInput
+                        testID="trial-tyt"
+                        style={tf.input}
+                        value={tyt} onChangeText={setTyt}
+                        placeholder="0-120"
+                        placeholderTextColor={theme.colors.muted}
+                        keyboardType="decimal-pad"
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={tf.lbl}>AYT NET</Text>
+                      <TextInput
+                        testID="trial-ayt"
+                        style={tf.input}
+                        value={ayt} onChangeText={setAyt}
+                        placeholder="0-160"
+                        placeholderTextColor={theme.colors.muted}
+                        keyboardType="decimal-pad"
+                      />
+                    </View>
+                  </View>
+                </>
+              )}
+
               <Text style={tf.lbl}>TARİH (YYYY-AA-GG)</Text>
               <TextInput
                 testID="trial-date"
@@ -464,30 +742,7 @@ function TrialFormModal({ visible, onClose, onCreated }: { visible: boolean; onC
                 placeholderTextColor={theme.colors.muted}
                 autoCapitalize="none"
               />
-              <View style={{ flexDirection: 'row', gap: 10 }}>
-                <View style={{ flex: 1 }}>
-                  <Text style={tf.lbl}>TYT NET</Text>
-                  <TextInput
-                    testID="trial-tyt"
-                    style={tf.input}
-                    value={tyt} onChangeText={setTyt}
-                    placeholder="0-120"
-                    placeholderTextColor={theme.colors.muted}
-                    keyboardType="decimal-pad"
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={tf.lbl}>AYT NET</Text>
-                  <TextInput
-                    testID="trial-ayt"
-                    style={tf.input}
-                    value={ayt} onChangeText={setAyt}
-                    placeholder="0-160"
-                    placeholderTextColor={theme.colors.muted}
-                    keyboardType="decimal-pad"
-                  />
-                </View>
-              </View>
+
               {err && <Text style={tf.err}>{err}</Text>}
               <Pressable testID="trial-submit" style={[tf.submit, saving && { opacity: 0.6 }]} onPress={submit} disabled={saving}>
                 {saving ? <ActivityIndicator color={theme.colors.onBrand} /> : <Text style={tf.submitText}>DENEME KAYDET</Text>}
@@ -495,7 +750,7 @@ function TrialFormModal({ visible, onClose, onCreated }: { visible: boolean; onC
             </ScrollView>
             ) : (
               <ScrollView>
-                {courses.map(c => (
+                {pickerOpen === 'subject' && filteredCourses.map(c => (
                   <Pressable
                     key={c}
                     testID={`trial-subject-opt-${c}`}
@@ -506,6 +761,20 @@ function TrialFormModal({ visible, onClose, onCreated }: { visible: boolean; onC
                     {subject === c && <Ionicons name="checkmark" size={20} color={theme.colors.brand} />}
                   </Pressable>
                 ))}
+                {pickerOpen === 'publisher' && (
+                  <>
+                    <Pressable testID="trial-pub-opt-none" style={tf.optRow} onPress={() => { setPublisher(''); setPickerOpen(false); }}>
+                      <Text style={[tf.optText, { color: theme.colors.muted }]}>— Belirtme —</Text>
+                      {publisher === '' && <Ionicons name="checkmark" size={20} color={theme.colors.brand} />}
+                    </Pressable>
+                    {publishers.map(p => (
+                      <Pressable key={p} testID={`trial-pub-opt-${p}`} style={tf.optRow} onPress={() => { setPublisher(p); setPickerOpen(false); }}>
+                        <Text style={tf.optText}>{p}</Text>
+                        {publisher === p && <Ionicons name="checkmark" size={20} color={theme.colors.brand} />}
+                      </Pressable>
+                    ))}
+                  </>
+                )}
               </ScrollView>
             )}
           </KeyboardAvoidingView>
@@ -626,6 +895,19 @@ const s = StyleSheet.create({
   trialNet: { color: theme.colors.onSurfaceSecondary, fontSize: 11 },
   trialKindTag: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 2 },
   trialKindText: { color: '#fff', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
+  branchSummaryRow: { flexDirection: 'row', alignItems: 'center' },
+  branchStatBox: { flex: 1, alignItems: 'center' },
+  branchStatNum: { color: theme.colors.onSurface, fontSize: 24, fontWeight: '900' },
+  branchStatLbl: { color: theme.colors.onSurfaceSecondary, fontSize: 9, letterSpacing: 1.5, fontWeight: '700', marginTop: 2 },
+  branchTopRow: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderLeftWidth: 4, padding: 10, borderRadius: theme.radius.sm, backgroundColor: theme.colors.surfaceTertiary },
+  branchTopLbl: { color: theme.colors.onSurfaceSecondary, fontSize: 9, fontWeight: '900', letterSpacing: 1.2 },
+  branchTopSubject: { flex: 1, color: theme.colors.onSurface, fontSize: 13, fontWeight: '800' },
+  branchTopNet: { fontSize: 15, fontWeight: '900' },
+  branchRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: theme.colors.border, gap: 8 },
+  branchSubjectName: { color: theme.colors.onSurface, fontSize: 13, fontWeight: '800' },
+  branchSubjectMeta: { color: theme.colors.onSurfaceSecondary, fontSize: 11, marginTop: 2 },
+  branchAvgNet: { color: '#8B5CF6', fontSize: 16, fontWeight: '900' },
+  branchDelta: { fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
 });
 
 const tf = StyleSheet.create({
@@ -647,4 +929,8 @@ const tf = StyleSheet.create({
   ddText: { flex: 1, color: theme.colors.onSurface, fontSize: 14 },
   optRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, borderBottomWidth: 1, borderBottomColor: theme.colors.border },
   optText: { color: theme.colors.onSurface, fontSize: 14 },
+  netPreview: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14, padding: 12, backgroundColor: theme.colors.surfaceTertiary, borderWidth: 1, borderColor: '#8B5CF6', borderLeftWidth: 4, borderRadius: theme.radius.sm },
+  netPreviewLbl: { color: theme.colors.onSurfaceSecondary, fontSize: 10, letterSpacing: 1.5, fontWeight: '800' },
+  netPreviewVal: { flex: 1, color: '#8B5CF6', fontSize: 22, fontWeight: '900', textAlign: 'center' },
+  netPreviewFormula: { color: theme.colors.onSurfaceSecondary, fontSize: 10, fontWeight: '700', letterSpacing: 1 },
 });
