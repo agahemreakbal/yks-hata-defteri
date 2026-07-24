@@ -6,7 +6,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { theme } from '@/src/lib/theme';
 import { api } from '@/src/lib/api';
 
-type Q = { id: string; image_base64: string; course: string; topic: string; reason: string; status: string; is_expired: boolean; created_at: string; solution_note?: string | null; solution_image_base64?: string | null; publisher?: string | null; difficulty?: string | null; priority?: string };
+type Q = { id: string; image_base64: string; course: string; topic: string; reason: string; status: string; is_expired: boolean; created_at: string; solution_note?: string | null; solution_image_base64?: string | null; publisher?: string | null; difficulty?: string | null; priority?: string; leitner_stage?: number; is_mastered?: boolean; correct_streak?: number; due_today?: boolean };
 
 const REASON_COLORS: Record<string, string> = {
   'Bilgi Eksikliği': '#F59E0B',
@@ -36,7 +36,7 @@ export default function HavuzScreen() {
   const [confirmDelete, setConfirmDelete] = useState<Q | null>(null);
   const [solveTarget, setSolveTarget] = useState<Q | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [filter, setFilter] = useState<'all' | 'pending' | 'solved' | 'expired'>('all');
+  const [filter, setFilter] = useState<'all' | 'pending' | 'solved' | 'expired' | 'due_today'>('all');
 
   const load = useCallback(async () => {
     try {
@@ -54,6 +54,7 @@ export default function HavuzScreen() {
     if (filter === 'pending') return q.status === 'pending';
     if (filter === 'solved') return q.status === 'solved';
     if (filter === 'expired') return q.is_expired;
+    if (filter === 'due_today') return q.due_today;
     return true;
   });
 
@@ -83,6 +84,7 @@ export default function HavuzScreen() {
 
   const chips = [
     { key: 'all', label: 'TÜMÜ', count: questions.length },
+    { key: 'due_today', label: 'BUGÜN TEKRAR', count: questions.filter(q => q.due_today).length },
     { key: 'pending', label: 'BEKLEYEN', count: questions.filter(q => q.status === 'pending').length },
     { key: 'expired', label: 'SÜRESİ GEÇEN', count: questions.filter(q => q.is_expired).length },
     { key: 'solved', label: 'ÇÖZÜLDÜ', count: questions.filter(q => q.status === 'solved').length },
@@ -157,6 +159,17 @@ export default function HavuzScreen() {
               {item.priority === 'Yüksek Öncelik' && item.status !== 'solved' && (
                 <View style={s.priorityBadge}><Text style={s.priorityBadgeText}>YÜKSEK</Text></View>
               )}
+              {item.is_mastered && (
+                <View style={s.masteredBadge}>
+                  <Ionicons name="trophy" size={10} color="#fff" />
+                  <Text style={s.masteredBadgeText}>MASTER</Text>
+                </View>
+              )}
+              {!item.is_mastered && item.due_today && item.status === 'pending' && (
+                <View style={s.dueTodayBadge}>
+                  <Text style={s.dueTodayText}>BUGÜN</Text>
+                </View>
+              )}
               <View style={s.cardMeta}>
                 <View style={[s.reasonDot, { backgroundColor: REASON_COLORS[item.reason] || theme.colors.brand }]} />
                 <View style={{ flex: 1 }}>
@@ -185,6 +198,7 @@ export default function HavuzScreen() {
         onClose={() => setDetail(null)}
         onSolve={() => detail && setSolveTarget(detail)}
         onDelete={() => detail && setConfirmDelete(detail)}
+        onAnswered={async () => { setDetail(null); await load(); }}
       />
 
       <SolveModal
@@ -491,8 +505,33 @@ function AddQuestionModal({ visible, onClose, onCreated }: { visible: boolean; o
   );
 }
 
-function DetailModal({ q, onClose, onSolve, onDelete }: { q: Q | null; onClose: () => void; onSolve: () => void; onDelete: () => void }) {
+function DetailModal({ q, onClose, onSolve, onDelete, onAnswered }: { q: Q | null; onClose: () => void; onSolve: () => void; onDelete: () => void; onAnswered: () => void }) {
+  const [blindMode, setBlindMode] = useState(false);
+  const [blindResult, setBlindResult] = useState<'correct' | 'wrong' | null>(null);
+  const [answering, setAnswering] = useState(false);
+  const [similarOpen, setSimilarOpen] = useState(false);
+
+  // Modal her açıldığında state sıfırlansın
+  useEffect(() => {
+    if (q) { setBlindMode(false); setBlindResult(null); setAnswering(false); setSimilarOpen(false); }
+    // Sadece açılan sorunun id'sine bağlı olarak sıfırla
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q?.id]);
+
   if (!q) return null;
+
+  const submitAnswer = async (correct: boolean) => {
+    setAnswering(true);
+    try {
+      await api.answerQuestion(q.id, correct);
+      setBlindResult(correct ? 'correct' : 'wrong');
+      // Küçük gecikme ile geri bildirim göster, sonra kapa
+      setTimeout(() => { onAnswered(); }, 900);
+    } catch (e) { console.log(e); setAnswering(false); }
+  };
+
+  const hideSolutions = blindMode && blindResult === null;
+
   return (
     <Modal visible={!!q} animationType="fade" transparent onRequestClose={onClose}>
       <View style={m.overlay}>
@@ -503,6 +542,23 @@ function DetailModal({ q, onClose, onSolve, onDelete }: { q: Q | null; onClose: 
           </View>
           <ScrollView contentContainerStyle={m.body}>
             {q.image_base64 && <Image source={{ uri: `data:image/jpeg;base64,${q.image_base64}` }} style={m.detailImg} />}
+
+            {/* Kör Test Modu Toggle */}
+            <Pressable
+              testID="blind-mode-toggle"
+              style={[bm.toggleRow, blindMode && bm.toggleRowActive]}
+              onPress={() => { setBlindMode(v => !v); setBlindResult(null); }}
+            >
+              <Ionicons name={blindMode ? 'eye-off' : 'eye'} size={18} color={blindMode ? '#fff' : theme.colors.brand} />
+              <View style={{ flex: 1 }}>
+                <Text style={[bm.toggleTitle, blindMode && { color: '#fff' }]}>KÖR TEST MODU {blindMode ? 'AÇIK' : 'KAPALI'}</Text>
+                <Text style={[bm.toggleSub, blindMode && { color: 'rgba(255,255,255,0.75)' }]}>
+                  {blindMode ? 'Çözüm/notlar gizli. Önce cevabınızı işaretleyin.' : 'Not ve çözümler açık gösterilir.'}
+                </Text>
+              </View>
+              <View style={[bm.dot, blindMode && bm.dotOn]} />
+            </Pressable>
+
             <View style={m.metaBlock}>
               <Text style={m.metaLbl}>DERS</Text><Text style={m.metaVal}>{q.course}</Text>
               <Text style={m.metaLbl}>KONU</Text><Text style={m.metaVal}>{q.topic}</Text>
@@ -525,12 +581,26 @@ function DetailModal({ q, onClose, onSolve, onDelete }: { q: Q | null; onClose: 
                   <Text style={[m.metaVal, { color: DIFFICULTY_COLORS[q.difficulty] || theme.colors.onSurface }]}>{q.difficulty}</Text>
                 </>
               )}
+              {/* Leitner ilerleme */}
+              <Text style={m.metaLbl}>LEITNER İLERLEMESİ</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                {[0, 1, 2, 3].map(i => (
+                  <View key={i} style={[bm.stageDot, i <= (q.leitner_stage || 0) && bm.stageDotOn, q.is_mastered && bm.stageDotMastered]} />
+                ))}
+                <Text style={bm.stageText}>
+                  Aşama {q.leitner_stage || 0}/3
+                  {q.correct_streak ? ` · ${q.correct_streak}× seri` : ''}
+                  {q.is_mastered ? ' · USTALAŞTI' : ''}
+                </Text>
+              </View>
               <Text style={m.metaLbl}>DURUM</Text>
               <Text style={[m.metaVal, { color: q.status === 'solved' ? theme.colors.success : (q.is_expired ? theme.colors.danger : theme.colors.brand) }]}>
                 {q.status === 'solved' ? 'Çözüldü' : (q.is_expired ? 'Süresi Geçti' : 'Bekliyor')}
               </Text>
             </View>
-            {q.status === 'solved' && (q.solution_note || q.solution_image_base64) && (
+
+            {/* Kör test modu aktifken çözüm notu ve AI Tutor gizlenir */}
+            {!hideSolutions && q.status === 'solved' && (q.solution_note || q.solution_image_base64) && (
               <View style={m.solBlock}>
                 <View style={m.solHead}>
                   <Ionicons name="bulb-outline" size={16} color={theme.colors.success} />
@@ -549,9 +619,47 @@ function DetailModal({ q, onClose, onSolve, onDelete }: { q: Q | null; onClose: 
               </View>
             )}
 
-            <AiTutorCard qid={q.id} />
+            {/* Kör test modunda: cevap butonları */}
+            {blindMode && q.status === 'pending' && (
+              <View style={bm.answerBox}>
+                <Text style={bm.answerTitle}>CEVABINIZ NEYDİ?</Text>
+                <Text style={bm.answerSub}>Doğru işaretlerseniz sonraki tekrar ertelenir. Yanlışsa aşama sıfırlanır.</Text>
+                {blindResult === null ? (
+                  <View style={bm.answerRow}>
+                    <Pressable testID="blind-wrong-btn" style={[bm.wrongBtn, answering && { opacity: 0.5 }]} onPress={() => !answering && submitAnswer(false)} disabled={answering}>
+                      <Ionicons name="close-circle" size={18} color="#fff" />
+                      <Text style={bm.wrongText}>YANLIŞ BİLDİM</Text>
+                    </Pressable>
+                    <Pressable testID="blind-correct-btn" style={[bm.correctBtn, answering && { opacity: 0.5 }]} onPress={() => !answering && submitAnswer(true)} disabled={answering}>
+                      <Ionicons name="checkmark-circle" size={18} color="#fff" />
+                      <Text style={bm.correctText}>DOĞRU BİLDİM</Text>
+                    </Pressable>
+                  </View>
+                ) : (
+                  <View style={[bm.resultBox, { backgroundColor: blindResult === 'correct' ? theme.colors.success : theme.colors.danger }]}>
+                    <Ionicons name={blindResult === 'correct' ? 'trophy' : 'refresh'} size={20} color="#fff" />
+                    <Text style={bm.resultText}>
+                      {blindResult === 'correct' ? 'Tebrikler! Tekrar zamanı ileri alındı.' : 'Konuyu tekrar çalış — 1 gün sonra tekrar.'}
+                    </Text>
+                  </View>
+                )}
+              </View>
+            )}
+
+            {!hideSolutions && <AiTutorCard qid={q.id} />}
+
+            {/* AI Benzer Soru Üretici — daima erişilebilir */}
+            <Pressable
+              testID="generate-similar-btn"
+              style={sim.btn}
+              onPress={() => setSimilarOpen(true)}
+            >
+              <Ionicons name="copy" size={16} color="#fff" />
+              <Text style={sim.btnText}>3 BENZER SORU ÜRET</Text>
+            </Pressable>
+
             <View style={{ flexDirection: 'row', gap: 8, marginTop: 16 }}>
-              {q.status === 'pending' && (
+              {q.status === 'pending' && !blindMode && (
                 <Pressable testID="detail-solve" style={m.submit} onPress={onSolve}>
                   <Text style={m.submitText}>ÇÖZÜLDÜ İŞARETLE</Text>
                 </Pressable>
@@ -560,6 +668,87 @@ function DetailModal({ q, onClose, onSolve, onDelete }: { q: Q | null; onClose: 
                 <Text style={[m.submitText, { color: theme.colors.danger }]}>SİL</Text>
               </Pressable>
             </View>
+          </ScrollView>
+        </View>
+      </View>
+      <SimilarQuestionsModal visible={similarOpen} onClose={() => setSimilarOpen(false)} qid={q.id} />
+    </Modal>
+  );
+}
+
+// ---------------- AI Benzer Soru Modal ----------------
+function SimilarQuestionsModal({ visible, onClose, qid }: { visible: boolean; onClose: () => void; qid: string }) {
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [items, setItems] = useState<{ question: string; choices: string[]; answer: string; explanation: string }[]>([]);
+  const [revealed, setRevealed] = useState<Record<number, boolean>>({});
+
+  useEffect(() => {
+    if (visible) {
+      setItems([]); setError(null); setRevealed({});
+      (async () => {
+        setLoading(true);
+        try {
+          const r = await api.generateSimilar(qid);
+          setItems(r.questions || []);
+          if (!r.questions || r.questions.length === 0) setError('Soru üretilemedi. Tekrar deneyin.');
+        } catch (e: any) { setError(e.message || 'İstek başarısız'); }
+        finally { setLoading(false); }
+      })();
+    }
+  }, [visible, qid]);
+
+  return (
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <View style={m.overlay}>
+        <View style={m.sheet}>
+          <View style={m.head}>
+            <Text style={m.title}>AI · 3 BENZER SORU</Text>
+            <Pressable testID="similar-close" onPress={onClose}>
+              <Ionicons name="close" size={24} color={theme.colors.onSurface} />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={m.body}>
+            {loading && (
+              <View style={{ padding: 32, alignItems: 'center' }}>
+                <ActivityIndicator color="#8B5CF6" />
+                <Text style={{ color: theme.colors.onSurfaceSecondary, marginTop: 12, fontSize: 12 }}>AI benzer sorular üretiyor…</Text>
+              </View>
+            )}
+            {error && (
+              <View style={sim.err}>
+                <Text style={sim.errText}>{error}</Text>
+              </View>
+            )}
+            {items.map((it, i) => (
+              <View key={i} testID={`similar-q-${i}`} style={sim.qCard}>
+                <View style={sim.qHead}>
+                  <View style={sim.qBadge}><Text style={sim.qBadgeText}>#{i + 1}</Text></View>
+                  <Text style={sim.qCourse}>BENZER SORU</Text>
+                </View>
+                <Text style={sim.qText}>{it.question}</Text>
+                {it.choices.map((ch, ci) => (
+                  <View key={ci} style={sim.choiceRow}>
+                    <Text style={sim.choiceText}>{ch}</Text>
+                  </View>
+                ))}
+                {revealed[i] ? (
+                  <View style={sim.answerBox}>
+                    <Text style={sim.answerLbl}>DOĞRU CEVAP: <Text style={sim.answerVal}>{it.answer}</Text></Text>
+                    {it.explanation ? <Text style={sim.explText}>{it.explanation}</Text> : null}
+                  </View>
+                ) : (
+                  <Pressable
+                    testID={`similar-reveal-${i}`}
+                    style={sim.revealBtn}
+                    onPress={() => setRevealed(prev => ({ ...prev, [i]: true }))}
+                  >
+                    <Ionicons name="eye" size={14} color={theme.colors.brand} />
+                    <Text style={sim.revealText}>CEVABI GÖSTER</Text>
+                  </Pressable>
+                )}
+              </View>
+            ))}
           </ScrollView>
         </View>
       </View>
@@ -839,6 +1028,10 @@ const s = StyleSheet.create({
   solvedBadge: { position: 'absolute', top: 6, right: 6, backgroundColor: theme.colors.success, width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: theme.radius.pill },
   priorityBadge: { position: 'absolute', bottom: 44, right: 6, backgroundColor: '#EF4444', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 2 },
   priorityBadgeText: { color: '#fff', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
+  masteredBadge: { position: 'absolute', top: 6, left: 6, backgroundColor: '#8B5CF6', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 2, flexDirection: 'row', alignItems: 'center', gap: 3 },
+  masteredBadgeText: { color: '#fff', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
+  dueTodayBadge: { position: 'absolute', bottom: 44, left: 6, backgroundColor: '#F59E0B', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 2 },
+  dueTodayText: { color: '#000', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
   cardMeta: { flexDirection: 'row', alignItems: 'center', padding: 8, gap: 8 },
   reasonDot: { width: 8, height: 8, borderRadius: 4 },
   cardCourse: { color: theme.colors.onSurface, fontSize: 11, fontWeight: '800' },
@@ -922,6 +1115,51 @@ const ai = StyleSheet.create({
   solHead2: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 6 },
   solHeadText2: { color: theme.colors.success, fontSize: 10, fontWeight: '900', letterSpacing: 1.2 },
   solutionText: { color: theme.colors.onSurface, fontSize: 13, lineHeight: 20 },
+});
+
+
+const bm = StyleSheet.create({
+  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12, padding: 12, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.brand, borderLeftWidth: 4, borderRadius: theme.radius.md },
+  toggleRowActive: { backgroundColor: theme.colors.brand, borderColor: theme.colors.brand },
+  toggleTitle: { color: theme.colors.onSurface, fontSize: 12, fontWeight: '900', letterSpacing: 1.2 },
+  toggleSub: { color: theme.colors.onSurfaceSecondary, fontSize: 10, marginTop: 2 },
+  dot: { width: 14, height: 14, borderRadius: 7, backgroundColor: theme.colors.surfaceTertiary, borderWidth: 2, borderColor: theme.colors.border },
+  dotOn: { backgroundColor: '#fff', borderColor: '#fff' },
+  stageDot: { width: 18, height: 6, borderRadius: 3, backgroundColor: theme.colors.surfaceTertiary },
+  stageDotOn: { backgroundColor: theme.colors.brand },
+  stageDotMastered: { backgroundColor: '#8B5CF6' },
+  stageText: { color: theme.colors.onSurfaceSecondary, fontSize: 11, fontWeight: '700', marginLeft: 6 },
+  answerBox: { marginTop: 16, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.brand, padding: 12, borderRadius: theme.radius.md },
+  answerTitle: { color: theme.colors.onSurface, fontSize: 12, fontWeight: '900', letterSpacing: 1.5 },
+  answerSub: { color: theme.colors.onSurfaceSecondary, fontSize: 11, marginTop: 4, marginBottom: 12 },
+  answerRow: { flexDirection: 'row', gap: 10 },
+  wrongBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: theme.colors.danger, paddingVertical: 12, borderRadius: theme.radius.sm },
+  wrongText: { color: '#fff', fontWeight: '900', fontSize: 12, letterSpacing: 1 },
+  correctBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: theme.colors.success, paddingVertical: 12, borderRadius: theme.radius.sm },
+  correctText: { color: '#fff', fontWeight: '900', fontSize: 12, letterSpacing: 1 },
+  resultBox: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: theme.radius.sm },
+  resultText: { flex: 1, color: '#fff', fontSize: 12, fontWeight: '800' },
+});
+
+const sim = StyleSheet.create({
+  btn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#8B5CF6', paddingVertical: 12, borderRadius: theme.radius.sm, marginTop: 16 },
+  btnText: { color: '#fff', fontWeight: '900', fontSize: 12, letterSpacing: 1.2 },
+  qCard: { backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, borderLeftWidth: 3, borderLeftColor: '#8B5CF6', padding: 12, borderRadius: theme.radius.md, marginBottom: 12 },
+  qHead: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
+  qBadge: { backgroundColor: '#8B5CF6', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 2 },
+  qBadgeText: { color: '#fff', fontSize: 10, fontWeight: '900' },
+  qCourse: { color: theme.colors.onSurfaceSecondary, fontSize: 10, fontWeight: '800', letterSpacing: 1.2 },
+  qText: { color: theme.colors.onSurface, fontSize: 13, lineHeight: 20, marginBottom: 8 },
+  choiceRow: { paddingVertical: 4 },
+  choiceText: { color: theme.colors.onSurfaceSecondary, fontSize: 12 },
+  revealBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, marginTop: 8, paddingVertical: 8, borderWidth: 1, borderColor: theme.colors.brand, borderRadius: theme.radius.sm },
+  revealText: { color: theme.colors.brand, fontWeight: '900', fontSize: 11, letterSpacing: 1 },
+  answerBox: { marginTop: 8, backgroundColor: theme.colors.surfaceTertiary, borderLeftWidth: 3, borderLeftColor: theme.colors.success, padding: 10, borderRadius: theme.radius.sm },
+  answerLbl: { color: theme.colors.onSurfaceSecondary, fontSize: 10, fontWeight: '800', letterSpacing: 1 },
+  answerVal: { color: theme.colors.success, fontWeight: '900', fontSize: 13 },
+  explText: { color: theme.colors.onSurface, fontSize: 12, marginTop: 6, lineHeight: 18 },
+  err: { padding: 16, backgroundColor: '#7F1D1D', borderRadius: theme.radius.sm },
+  errText: { color: '#fff', fontSize: 12 },
 });
 
 

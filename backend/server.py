@@ -127,7 +127,12 @@ def topic_priority(course: str, topic: str) -> str:
         return 'Düşük Öncelik'
     return 'Orta Öncelik'
 
-# Spaced repetition intervals (in days) - retention windows
+# Leitner / spaced repetition — retention windows in days per stage
+# Talimat gereği: 1 → 3 → 7 → 30 (stage 0..3), 4 doğru yanıt sonrası mastered.
+LEITNER_INTERVALS = [1, 3, 7, 30]
+LEITNER_MASTERED_STREAK = 3  # 3 kez üst üste doğru → mastered
+
+# Legacy: initial-review interval hesabı için (Leitner öncesi sorular)
 SR_INTERVALS = [1, 3, 7, 14, 30]
 
 # ---------- Models ----------
@@ -173,6 +178,11 @@ class QuestionOut(BaseModel):
     publisher: Optional[str] = None
     difficulty: Optional[str] = None
     priority: str = 'Orta Öncelik'
+    # Leitner
+    leitner_stage: int = 0
+    is_mastered: bool = False
+    correct_streak: int = 0
+    due_today: bool = False
 
 class SolveIn(BaseModel):
     solution_note: Optional[str] = None
@@ -305,7 +315,11 @@ async def constants():
 # ---------- Questions ----------
 def _q_to_out(q: Dict[str, Any]) -> QuestionOut:
     next_review = datetime.fromisoformat(q['next_review_date'])
-    is_expired = q['status'] == 'pending' and datetime.now(timezone.utc) > next_review
+    now = datetime.now(timezone.utc)
+    is_expired = q['status'] == 'pending' and now > next_review
+    # Due today: next_review <= today+1day (00:00 sınırında değil, tam esnek yaklaşım)
+    today_end = datetime.combine(now.date(), datetime.max.time(), tzinfo=timezone.utc)
+    due_today = q['status'] == 'pending' and next_review <= today_end
     return QuestionOut(
         id=q['id'], image_base64=q['image_base64'], course=q['course'], topic=q['topic'],
         reason=q['reason'], status=q['status'], created_at=q['created_at'],
@@ -316,6 +330,10 @@ def _q_to_out(q: Dict[str, Any]) -> QuestionOut:
         publisher=q.get('publisher'),
         difficulty=q.get('difficulty'),
         priority=topic_priority(q['course'], q['topic']),
+        leitner_stage=q.get('leitner_stage', 0),
+        is_mastered=q.get('is_mastered', False),
+        correct_streak=q.get('correct_streak', 0),
+        due_today=due_today,
     )
 
 @api_router.post('/questions', response_model=QuestionOut)
@@ -346,16 +364,26 @@ async def create_question(body: QuestionCreate, user=Depends(get_current_user)):
         'review_count': 0,
         'publisher': body.publisher,
         'difficulty': body.difficulty,
+        # Leitner
+        'leitner_stage': 0,
+        'is_mastered': False,
+        'correct_streak': 0,
     }
     await db.questions.insert_one(doc)
     doc.pop('_id', None)
     return _q_to_out(doc)
 
 @api_router.get('/questions', response_model=List[QuestionOut])
-async def list_questions(user=Depends(get_current_user), status_filter: Optional[str] = None):
+async def list_questions(user=Depends(get_current_user), status_filter: Optional[str] = None, due_today: Optional[bool] = None):
     q = {'user_id': user['id']}
     if status_filter in ('pending', 'solved'):
         q['status'] = status_filter
+    if due_today:
+        # Bugün ve öncesi için tekrar zamanı gelmiş bekleyen sorular
+        now = datetime.now(timezone.utc)
+        today_end = datetime.combine(now.date(), datetime.max.time(), tzinfo=timezone.utc)
+        q['status'] = 'pending'
+        q['next_review_date'] = {'$lte': today_end.isoformat()}
     docs = await db.questions.find(q, {'_id': 0}).sort('created_at', -1).to_list(1000)
     return [_q_to_out(d) for d in docs]
 
@@ -387,6 +415,117 @@ async def reschedule_question(qid: str, user=Depends(get_current_user)):
     q['review_count'] = rc
     q['next_review_date'] = next_review.isoformat()
     return _q_to_out(q)
+
+# ---------- Leitner: doğru/yanlış cevap işleme ----------
+class AnswerIn(BaseModel):
+    correct: bool
+
+@api_router.post('/questions/{qid}/answer', response_model=QuestionOut)
+async def answer_question(qid: str, body: AnswerIn, user=Depends(get_current_user)):
+    """Leitner spaced repetition — Kör Test veya normal cevaplama:
+    - correct=True: stage++, correct_streak++, LEITNER_MASTERED_STREAK sonrası is_mastered=True
+    - correct=False: stage=0, correct_streak=0
+    Yeni next_review_date = now + LEITNER_INTERVALS[stage] gün."""
+    q = await db.questions.find_one({'id': qid, 'user_id': user['id']}, {'_id': 0})
+    if not q:
+        raise HTTPException(404, 'Soru bulunamadı')
+
+    stage = int(q.get('leitner_stage', 0))
+    streak = int(q.get('correct_streak', 0))
+    mastered = bool(q.get('is_mastered', False))
+
+    if body.correct:
+        stage = min(stage + 1, len(LEITNER_INTERVALS) - 1)
+        streak += 1
+        if streak >= LEITNER_MASTERED_STREAK:
+            mastered = True
+    else:
+        stage = 0
+        streak = 0
+        mastered = False
+
+    now = datetime.now(timezone.utc)
+    interval_days = LEITNER_INTERVALS[stage]
+    next_review = now + timedelta(days=interval_days)
+
+    # Mastered olan sorular otomatik solved sayılır; aksi halde bekleyen
+    new_status = 'solved' if mastered else 'pending'
+
+    update = {
+        'leitner_stage': stage,
+        'correct_streak': streak,
+        'is_mastered': mastered,
+        'next_review_date': next_review.isoformat(),
+        'review_count': int(q.get('review_count', 0)) + 1,
+        'status': new_status,
+    }
+    await db.questions.update_one({'id': qid}, {'$set': update})
+    q.update(update)
+    return _q_to_out(q)
+
+# ---------- AI Benzer Soru Üretici ----------
+@api_router.post('/questions/{qid}/generate-similar')
+async def generate_similar(qid: str, user=Depends(get_current_user)):
+    """Verilen sorunun ders/konu/hata sebebi bilgisiyle 3 benzer test sorusu üret."""
+    q = await db.questions.find_one({'id': qid, 'user_id': user['id']}, {'_id': 0})
+    if not q:
+        raise HTTPException(404, 'Soru bulunamadı')
+    if not _LLM_AVAILABLE:
+        raise HTTPException(503, 'AI servisi yapılandırılmamış.')
+
+    difficulty = q.get('difficulty') or 'Orta'
+    system_msg = (
+        "Sen deneyimli bir Türk YKS soru yazarısın. Sadece Türkçe yanıt ver. "
+        "Uydurma ÖSYM yılları veya sahte istatistik verme. Yanıtı SADECE geçerli JSON döndür."
+    )
+    prompt = (
+        f"Aşağıdaki YKS konusunda 3 benzer test sorusu üret. Rakamlar/kurgu/mantık değişebilir.\n"
+        f"Ders: {q['course']}\nKonu: {q['topic']}\nHata Sebebi: {q['reason']}\nZorluk: {difficulty}\n\n"
+        f"Yanıt tam olarak şu JSON yapısında olsun (başka metin yazma):\n"
+        "{\n"
+        '  "questions": [\n'
+        '    {"question": "Soru metni 1", "choices": ["A) ...","B) ...","C) ...","D) ...","E) ..."], "answer": "A", "explanation": "1 cümlelik çözüm ipucu"},\n'
+        '    {"question": "Soru metni 2", "choices": ["A) ...","B) ...","C) ...","D) ...","E) ..."], "answer": "B", "explanation": "..."},\n'
+        '    {"question": "Soru metni 3", "choices": ["A) ...","B) ...","C) ...","D) ...","E) ..."], "answer": "C", "explanation": "..."}\n'
+        '  ]\n'
+        "}"
+    )
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"similar-{qid}",
+            system_message=system_msg,
+        ).with_model("openai", "gpt-4o-mini")
+        resp = await chat.send_message(UserMessage(text=prompt))
+        text = str(resp).strip()
+    except Exception as e:
+        logger.exception('AI similar generation failed')
+        raise HTTPException(502, f'AI çağrısı başarısız: {str(e)[:120]}')
+
+    import json as _json
+    parsed = None
+    try:
+        i, j = text.find('{'), text.rfind('}')
+        if i != -1 and j != -1:
+            parsed = _json.loads(text[i:j + 1])
+    except Exception:
+        parsed = None
+
+    if not parsed or not isinstance(parsed.get('questions'), list):
+        return {'questions': [], 'raw': text}
+
+    # Normalize: en fazla 3 soru
+    questions = []
+    for it in parsed['questions'][:3]:
+        if not isinstance(it, dict):
+            continue
+        questions.append({
+            'question': str(it.get('question', ''))[:800],
+            'choices': [str(c)[:120] for c in (it.get('choices') or [])][:5],
+            'answer': str(it.get('answer', ''))[:4],
+            'explanation': str(it.get('explanation', ''))[:400],
+        })
+    return {'questions': questions, 'raw': None}
 
 @api_router.delete('/questions/{qid}')
 async def delete_question(qid: str, user=Depends(get_current_user)):
@@ -817,6 +956,90 @@ async def chronic_risks(user=Depends(get_current_user)):
     # Sort: chronic first, then pending count desc, then total desc
     items.sort(key=lambda x: (x['tag'] != 'Kronik Risk', -x['pending'], -x['total']))
     return {'items': items[:30]}
+
+# ---------- Publisher Analiz ----------
+@api_router.get('/analytics/publisher-stats')
+async def publisher_stats(user=Depends(get_current_user)):
+    """Yayın bazlı hata analizi: toplam hata, çözülen, başarı yüzdesi.
+    Sadece publisher değeri tanımlı sorular baz alınır."""
+    all_q = await db.questions.find({'user_id': user['id']}, {'_id': 0}).to_list(5000)
+    by_pub: Dict[str, Dict[str, int]] = {}
+    total_with_pub = 0
+    for q in all_q:
+        p = q.get('publisher')
+        if not p:
+            continue
+        total_with_pub += 1
+        if p not in by_pub:
+            by_pub[p] = {'total': 0, 'solved': 0}
+        by_pub[p]['total'] += 1
+        if q.get('status') == 'solved' or q.get('is_mastered'):
+            by_pub[p]['solved'] += 1
+
+    items = []
+    for pub, s in by_pub.items():
+        pct_of_all = round(s['total'] / total_with_pub * 100.0, 1) if total_with_pub else 0.0
+        success = round(s['solved'] / s['total'] * 100.0, 1) if s['total'] else 0.0
+        items.append({
+            'publisher': pub,
+            'total': s['total'],
+            'solved': s['solved'],
+            'error_share_pct': pct_of_all,  # Bu yayının toplam hatalar içindeki payı
+            'success_pct': success,  # Bu yayında çözülenlerin oranı
+        })
+    # Hata payına göre azalan
+    items.sort(key=lambda x: -x['total'])
+    return {'items': items, 'total_questions_with_publisher': total_with_pub}
+
+# ---------- Konu Isı Haritası ----------
+@api_router.get('/analytics/topic-heatmap')
+async def topic_heatmap(user=Depends(get_current_user)):
+    """Ders/konu bazlı hata yoğunluğu. Frontend'de heatmap renklendirme için
+    her hücreye 0..1 aralığında intensity döner (max hata sayısına göre normalize)."""
+    all_q = await db.questions.find({'user_id': user['id']}, {'_id': 0}).to_list(5000)
+    # {course: {topic: {'total': n, 'pending': n}}}
+    grid: Dict[str, Dict[str, Dict[str, int]]] = {}
+    for q in all_q:
+        c = q['course']
+        t = q['topic']
+        grid.setdefault(c, {}).setdefault(t, {'total': 0, 'pending': 0})
+        grid[c][t]['total'] += 1
+        if q.get('status') == 'pending':
+            grid[c][t]['pending'] += 1
+
+    # Global max for normalization
+    max_total = max((v['total'] for course in grid.values() for v in course.values()), default=0)
+
+    courses_out = []
+    for course, topics in grid.items():
+        topics_out = []
+        for topic, counts in topics.items():
+            intensity = round(counts['total'] / max_total, 3) if max_total else 0.0
+            # Zone: 0=green, low=yellow, mid=orange, high=red
+            if intensity == 0:
+                zone = 'none'
+            elif intensity < 0.34:
+                zone = 'low'
+            elif intensity < 0.67:
+                zone = 'mid'
+            else:
+                zone = 'high'
+            topics_out.append({
+                'topic': topic,
+                'total': counts['total'],
+                'pending': counts['pending'],
+                'intensity': intensity,
+                'zone': zone,
+                'priority': topic_priority(course, topic),
+            })
+        topics_out.sort(key=lambda x: -x['total'])
+        courses_out.append({
+            'course': course,
+            'total_errors': sum(t['total'] for t in topics_out),
+            'topics': topics_out,
+        })
+    courses_out.sort(key=lambda x: -x['total_errors'])
+    return {'courses': courses_out, 'max_total': max_total}
 
 # ---------- AI Tutor for a specific question ----------
 class TutorReveal(BaseModel):

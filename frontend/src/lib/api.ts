@@ -51,8 +51,13 @@ export const api = {
     }, false),
   me: () => request<{ id: string; email: string; streak: number; last_completed_date: string | null }>('/auth/me'),
   constants: () => request<{ courses: Record<string, string[]>; reasons: string[] }>('/constants', {}, false),
-  listQuestions: (statusFilter?: string) =>
-    request<any[]>(`/questions${statusFilter ? `?status_filter=${statusFilter}` : ''}`),
+  listQuestions: (statusFilter?: string, dueToday?: boolean) => {
+    const p = new URLSearchParams();
+    if (statusFilter) p.set('status_filter', statusFilter);
+    if (dueToday) p.set('due_today', 'true');
+    const qs = p.toString();
+    return request<any[]>(`/questions${qs ? `?${qs}` : ''}`);
+  },
   createQuestion: (body: { image_base64: string; course: string; topic: string; reason: string; publisher?: string; difficulty?: string }) =>
     request<any>('/questions', { method: 'POST', body: JSON.stringify(body) }),
   solveQuestion: (qid: string, body?: { solution_note?: string; solution_image_base64?: string }) =>
@@ -60,6 +65,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body || {}),
     }),
+  answerQuestion: (qid: string, correct: boolean) =>
+    request<any>(`/questions/${qid}/answer`, {
+      method: 'POST', body: JSON.stringify({ correct }),
+    }),
+  generateSimilar: (qid: string) =>
+    request<{ questions: { question: string; choices: string[]; answer: string; explanation: string }[]; raw?: string | null }>(
+      `/questions/${qid}/generate-similar`, { method: 'POST' }
+    ),
   rescheduleQuestion: (qid: string) => request<any>(`/questions/${qid}/reschedule`, { method: 'POST' }),
   deleteQuestion: (qid: string) => request<any>(`/questions/${qid}`, { method: 'DELETE' }),
   getTodayTasks: () => request<any[]>('/tasks/today'),
@@ -67,6 +80,14 @@ export const api = {
     request<any>(`/tasks/${encodeURIComponent(taskId)}/action?action=${action}`, { method: 'POST' }),
   criticalQuestions: () => request<any[]>('/critical-questions'),
   analyticsSummary: () => request<any>('/analytics/summary'),
+  publisherStats: () => request<{
+    items: { publisher: string; total: number; solved: number; error_share_pct: number; success_pct: number }[];
+    total_questions_with_publisher: number;
+  }>('/analytics/publisher-stats'),
+  topicHeatmap: () => request<{
+    courses: { course: string; total_errors: number; topics: { topic: string; total: number; pending: number; intensity: number; zone: string; priority: string }[] }[];
+    max_total: number;
+  }>('/analytics/topic-heatmap'),
   listTrials: () => request<any[]>('/trials'),
   createTrial: (body: {
     name?: string; date: string; tyt_net?: number; ayt_net?: number;

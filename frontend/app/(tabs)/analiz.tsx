@@ -16,6 +16,16 @@ type BranchStats = {
   recent: { id: string; subject: string; exam_type?: string; date: string; net: number; correct?: number; wrong?: number; blank?: number; duration_min?: number; publisher?: string }[];
 };
 
+type PublisherStats = {
+  items: { publisher: string; total: number; solved: number; error_share_pct: number; success_pct: number }[];
+  total_questions_with_publisher: number;
+};
+
+type TopicHeatmap = {
+  courses: { course: string; total_errors: number; topics: { topic: string; total: number; pending: number; intensity: number; zone: string; priority: string }[] }[];
+  max_total: number;
+};
+
 type Summary = {
   total_questions: number;
   solved: number;
@@ -44,10 +54,21 @@ const DIFFICULTY_COLORS: Record<string, string> = {
 
 const W = Dimensions.get('window').width;
 
+function heatmapColor(zone: string): string {
+  switch (zone) {
+    case 'high': return '#EF4444';
+    case 'mid': return '#F59E0B';
+    case 'low': return '#FDE68A';
+    default: return '#1F2937';
+  }
+}
+
 export default function AnalizScreen() {
   const [data, setData] = useState<Summary | null>(null);
   const [trials, setTrials] = useState<Trial[]>([]);
   const [branchStats, setBranchStats] = useState<BranchStats | null>(null);
+  const [pubStats, setPubStats] = useState<PublisherStats | null>(null);
+  const [heatmap, setHeatmap] = useState<TopicHeatmap | null>(null);
   const [risks, setRisks] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -55,16 +76,20 @@ export default function AnalizScreen() {
 
   const load = useCallback(async () => {
     try {
-      const [s, t, r, bs] = await Promise.all([
+      const [s, t, r, bs, ps, hm] = await Promise.all([
         api.analyticsSummary(),
         api.listTrials(),
         api.chronicRisks(),
         api.branchTrialStats(),
+        api.publisherStats(),
+        api.topicHeatmap(),
       ]);
       setData(s);
       setTrials(t);
       setRisks(r.items || []);
       setBranchStats(bs);
+      setPubStats(ps);
+      setHeatmap(hm);
     } catch (e) { console.log(e); }
   }, []);
 
@@ -176,27 +201,69 @@ export default function AnalizScreen() {
           </View>
         )}
 
-        {/* Publisher Breakdown */}
-        {data.publisher_breakdown.length > 0 && (
+        {/* Publisher Breakdown — Yayın Bazlı Analiz (hata payı + başarı %) */}
+        {pubStats && pubStats.items.length > 0 && (
           <View style={s.section}>
-            <View style={s.sectionHeader}><View style={s.dotAmber} /><Text style={s.sectionTitle}>EN ÇOK HATA — YAYINEVİ</Text></View>
+            <View style={s.sectionHeader}>
+              <View style={[s.dotAmber, { backgroundColor: '#8B5CF6' }]} />
+              <Text style={s.sectionTitle}>YAYIN BAZLI ANALİZ</Text>
+            </View>
+            <Text style={s.caption}>Her yayının hata payı ve çözülme oranı</Text>
             <View style={s.card}>
-              {data.publisher_breakdown.slice(0, 6).map(p => {
-                const max = Math.max(...data.publisher_breakdown.map(x => x.count));
-                const pct = max ? p.count / max : 0;
-                return (
-                  <View key={p.publisher} testID={`pub-${p.publisher}`} style={s.pubRow}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
-                      <Text style={s.pubName}>{p.publisher}</Text>
-                      <Text style={s.pubCount}>{p.count} hata</Text>
-                    </View>
-                    <View style={s.barTrack}>
-                      <View style={[s.barFill, { width: `${pct * 100}%`, backgroundColor: '#8B5CF6' }]} />
+              {pubStats.items.slice(0, 6).map(p => (
+                <View key={p.publisher} testID={`pub-${p.publisher}`} style={s.pubRow}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                    <Text style={s.pubName}>{p.publisher}</Text>
+                    <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+                      <View style={[s.pubSuccessTag, { backgroundColor: p.success_pct >= 66 ? theme.colors.success : p.success_pct >= 33 ? theme.colors.brand : theme.colors.danger }]}>
+                        <Text style={s.pubSuccessText}>%{p.success_pct.toFixed(0)} BAŞARI</Text>
+                      </View>
+                      <Text style={s.pubCount}>{p.solved}/{p.total}</Text>
                     </View>
                   </View>
-                );
-              })}
+                  <View style={s.barTrack}>
+                    <View style={[s.barFill, { width: `${p.error_share_pct}%`, backgroundColor: '#8B5CF6' }]} />
+                  </View>
+                  <Text style={s.pubMeta}>Hata payı: %{p.error_share_pct.toFixed(0)}</Text>
+                </View>
+              ))}
             </View>
+          </View>
+        )}
+
+        {/* Konu Isı Haritası (Heatmap) */}
+        {heatmap && heatmap.courses.length > 0 && (
+          <View style={s.section}>
+            <View style={s.sectionHeader}>
+              <Ionicons name="grid" size={16} color={theme.colors.danger} />
+              <Text style={s.sectionTitle}>KONU ISI HARİTASI</Text>
+            </View>
+            <Text style={s.caption}>Ders bazlı hata yoğunluğu — kırmızı bölge = riskli</Text>
+            <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+              <View style={s.legendChip}><View style={[s.legendSq, { backgroundColor: '#10B981' }]} /><Text style={s.legendText}>DÜŞÜK</Text></View>
+              <View style={s.legendChip}><View style={[s.legendSq, { backgroundColor: '#F59E0B' }]} /><Text style={s.legendText}>ORTA</Text></View>
+              <View style={s.legendChip}><View style={[s.legendSq, { backgroundColor: '#EF4444' }]} /><Text style={s.legendText}>KIRMIZI ZONE</Text></View>
+            </View>
+            {heatmap.courses.slice(0, 8).map(c => (
+              <View key={c.course} testID={`heatmap-${c.course}`} style={s.hmCard}>
+                <View style={s.hmHead}>
+                  <Text style={s.hmCourse} numberOfLines={1}>{c.course}</Text>
+                  <Text style={s.hmTotal}>{c.total_errors} HATA</Text>
+                </View>
+                <View style={s.hmGrid}>
+                  {c.topics.map(t => (
+                    <View
+                      key={t.topic}
+                      testID={`hm-cell-${t.topic}`}
+                      style={[s.hmCell, { backgroundColor: heatmapColor(t.zone) }]}
+                    >
+                      <Text style={s.hmCellTopic} numberOfLines={2}>{t.topic}</Text>
+                      <Text style={s.hmCellCount}>{t.total}</Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            ))}
           </View>
         )}
 
@@ -875,6 +942,19 @@ const s = StyleSheet.create({
   pubRow: { paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: theme.colors.border },
   pubName: { color: theme.colors.onSurface, fontSize: 13, fontWeight: '700' },
   pubCount: { color: '#8B5CF6', fontSize: 12, fontWeight: '900' },
+  pubSuccessTag: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 2 },
+  pubSuccessText: { color: '#fff', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
+  pubMeta: { color: theme.colors.onSurfaceSecondary, fontSize: 10, marginTop: 4 },
+  legendChip: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  legendSq: { width: 12, height: 12, borderRadius: 2 },
+  hmCard: { backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, padding: 10, borderRadius: theme.radius.md, marginBottom: 10 },
+  hmHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+  hmCourse: { flex: 1, color: theme.colors.onSurface, fontSize: 12, fontWeight: '900', letterSpacing: 1 },
+  hmTotal: { color: theme.colors.danger, fontSize: 10, fontWeight: '900', letterSpacing: 1 },
+  hmGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
+  hmCell: { width: 74, height: 60, padding: 4, justifyContent: 'space-between', borderRadius: 4 },
+  hmCellTopic: { color: '#000', fontSize: 9, fontWeight: '800', lineHeight: 11 },
+  hmCellCount: { color: '#000', fontSize: 14, fontWeight: '900', textAlign: 'right' },
   riskRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.border, padding: 12, marginBottom: 8, borderRadius: theme.radius.md },
   riskChronic: { borderColor: theme.colors.danger, borderLeftWidth: 4 },
   riskTopic: { color: theme.colors.onSurface, fontSize: 14, fontWeight: '900' },
